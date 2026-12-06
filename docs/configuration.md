@@ -1,6 +1,6 @@
 # Configuration
 
-`swm` reads `$XDG_CONFIG_HOME/stream/config`, or `~/.config/stream/config` when that variable isn't set. Without the file, it runs on its built-in defaults. `streamctl gen-config` writes those defaults out as a commented file to start from; the `-config` flag points `swm` at another file.
+`swm` reads `$XDG_CONFIG_HOME/stream/config`, or `~/.config/stream/config` when that variable isn't set or isn't an absolute path. Without the file, it runs on its built-in defaults. `streamctl gen-config` writes those defaults out as a commented file to start from; the `-config` flag points `swm` at another file.
 
 ## The file
 

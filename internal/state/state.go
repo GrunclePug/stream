@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/grunclepug/rig/atomicfile"
 )
 
 // version changes when the format does; a file with another version is
@@ -110,20 +112,8 @@ func (s *State) Encode() ([]byte, error) {
 	return json.Marshal(s)
 }
 
-// Write replaces the file at path with data atomically, so a crash never
-// leaves half a file.
+// Write replaces the file at path with data atomically and durably, so a
+// crash never leaves half a file.
 func Write(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // fails harmlessly after the rename
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(path, data, 0o600)
 }

@@ -3,10 +3,9 @@
 package config
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 
+	"github.com/grunclepug/rig/xdg"
 	"github.com/grunclepug/stream/internal/command"
 	"github.com/grunclepug/stream/internal/layout"
 )
@@ -186,15 +185,12 @@ func Glob(pattern, s string) bool {
 }
 
 // Path returns where swm looks for its config file:
-// $XDG_CONFIG_HOME/stream/config, or ~/.config/stream/config.
+// $XDG_CONFIG_HOME/stream/config, or ~/.config/stream/config. A relative
+// XDG_CONFIG_HOME is ignored, as the XDG Base Directory spec requires.
 func Path() (string, error) {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.New("neither XDG_CONFIG_HOME nor HOME is set")
-		}
-		dir = filepath.Join(home, ".config")
+	dir, err := xdg.ConfigDir("stream")
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(dir, "stream", "config"), nil
+	return filepath.Join(dir, "config"), nil
 }
