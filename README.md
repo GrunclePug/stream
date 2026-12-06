@@ -27,12 +27,13 @@ stream is a window manager for the [river](https://codeberg.org/river/river) Way
 
 ### Requirements
 
-* Go 1.27.3 or newer
+* Go 1.27.4 or newer
 * Make
 * libxkbcommon headers (`xkbcommon-keysyms.h`), at build time only
 * river 0.5.0 or newer
 * swaybg, or another wallpaper program, for the wallpaper (optional)
 * waybar, for the bar setup in [Bars](docs/bars.md) (optional)
+* grim, for `make itest` (development only)
 
 ### Build
 
@@ -141,6 +142,7 @@ stream itself only draws borders. The rest of the theme, for foot, mako, tmux, d
 
 * `make run`: build a development `swm` and run it in river, nested in a window when started from a Wayland session.
 * `make test`: run the tests.
+* `make itest`: run the integration tests, which start `swm` in a headless river, drive it with a virtual keyboard and pointer, and check grim screenshots. They skip when river or grim is missing.
 * `make lint`: run `go vet` and staticcheck.
 * `make build`: build `bin/swm` and `bin/streamctl`.
 * `make clean`: remove build output and generated code.

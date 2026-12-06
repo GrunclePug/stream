@@ -5,7 +5,7 @@ include config.mk
 
 export CGO_ENABLED = 0
 
-GEN = internal/proto/gen.go internal/keysym/table.go
+GEN = internal/proto/gen.go internal/keysym/table.go internal/itest/proto/gen.go
 SRC = $(shell find cmd internal -type f -name '*.go' 2>/dev/null) ${GEN} go.mod go.sum config.mk
 BIN = bin/swm bin/streamctl
 
@@ -24,6 +24,9 @@ generate: ${GEN}
 internal/proto/gen.go: internal/proto/proto.go $(wildcard protocol/*.xml)
 	${GO} generate ./internal/proto
 
+internal/itest/proto/gen.go: internal/itest/proto/proto.go $(wildcard protocol/*.xml)
+	${GO} generate ./internal/itest/proto
+
 internal/keysym/table.go: internal/keysym/gen/main.go ${KEYSYMS}
 	${GO} run ./internal/keysym/gen -o $@ ${KEYSYMS}
 
@@ -37,6 +40,12 @@ run: ${GEN}
 test: ${GEN}
 	${GO} test -v ./...
 
+# Runs swm and streamctl in a headless river, driven by a virtual keyboard and
+# pointer and checked with grim screenshots. Skips when river or grim is
+# missing.
+itest: ${GEN}
+	${GO} test -v -count=1 -tags headless ./internal/itest
+
 # examples/h2o/wallpaper is a module of its own, so ./... leaves it out.
 EXAMPLES = examples/h2o/wallpaper
 
@@ -44,11 +53,11 @@ fmt:
 	${GO} fmt ./...
 	${GO} -C ${EXAMPLES} fmt ./...
 
-# staticcheck skips internal/proto: it is wlclgen output (SA4006 on unused fds
-# values in the generator's templates), not code maintained here.
 lint: ${GEN}
 	${GO} vet ./...
-	${GO} tool staticcheck $$(${GO} list ./... | grep -v '/internal/proto$$')
+	${GO} vet -tags headless ./internal/itest
+	${GO} tool staticcheck ./...
+	${GO} tool staticcheck -tags headless ./internal/itest
 	${GO} -C ${EXAMPLES} vet ./...
 	sc=$$(${GO} tool -n staticcheck) && cd ${EXAMPLES} && $$sc ./...
 
@@ -68,4 +77,4 @@ uninstall:
 	rm -f ${DESTDIR}${PREFIX}/share/backgrounds/stream/h2o.png
 	-rmdir ${DESTDIR}${PREFIX}/share/backgrounds/stream
 
-.PHONY: all build generate run test fmt lint clean install uninstall
+.PHONY: all build generate run test itest fmt lint clean install uninstall
