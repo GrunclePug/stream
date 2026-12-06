@@ -21,10 +21,10 @@ bin/%: ${SRC}
 
 generate: ${GEN}
 
-internal/proto/gen.go: internal/proto/proto.go $(wildcard protocol/*.xml)
+internal/proto/gen.go: internal/proto/proto.go $(wildcard protocol/*.xml) go.mod go.sum
 	${GO} generate ./internal/proto
 
-internal/itest/proto/gen.go: internal/itest/proto/proto.go $(wildcard protocol/*.xml)
+internal/itest/proto/gen.go: internal/itest/proto/proto.go $(wildcard protocol/*.xml) go.mod go.sum
 	${GO} generate ./internal/itest/proto
 
 internal/keysym/table.go: internal/keysym/gen/main.go ${KEYSYMS}

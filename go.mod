@@ -22,4 +22,4 @@ require (
 	honnef.co/go/tools v0.8.2 // indirect
 )
 
-replace hazelnut.eclair.cafe/wlcl => github.com/grunclepug/wlcl v1.1.3-0.20261206022649-a5f9893fb915
+replace hazelnut.eclair.cafe/wlcl => github.com/grunclepug/wlcl v1.1.3

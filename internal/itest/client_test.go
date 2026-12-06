@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -57,7 +58,7 @@ func (s *session) connect() *client {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), settle)
 	defer cancel()
-	conn, err := wlcl.Connect(ctx, filepath.Join(s.runtime, s.display))
+	conn, err := dial(ctx, filepath.Join(s.runtime, s.display))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -116,6 +117,27 @@ func (s *session) connect() *client {
 	})
 	c.flush()
 	return c
+}
+
+// dial connects to the socket at path. It doesn't use wlcl.Connect, which
+// would take a WAYLAND_SOCKET the test inherited over path.
+func dial(ctx context.Context, path string) (*wlcl.Connection, error) {
+	var d net.Dialer
+	nc, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := nc.(*net.UnixConn).File()
+	nc.Close()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fd, err := passFD(f)
+	if err != nil {
+		return nil, err
+	}
+	return wlcl.ConnectToFD(fd)
 }
 
 func (c *client) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface string, version uint32) {
@@ -188,9 +210,14 @@ func (c *client) shmFile(size int) (*os.File, error) {
 }
 
 // passFD returns a duplicate of f's descriptor for a request, which takes
-// ownership of what it is given.
+// ownership of what it is given. The duplicate is close-on-exec from the
+// start, so programs the test runs meanwhile don't inherit it.
 func passFD(f *os.File) (int, error) {
-	return syscall.Dup(int(f.Fd()))
+	fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_DUPFD_CLOEXEC, 0)
+	if errno != 0 {
+		return -1, fmt.Errorf("dup: %w", errno)
+	}
+	return int(fd), nil
 }
 
 // keymap is the US layout from the system's xkeyboard-config, where Alt is
@@ -226,7 +253,6 @@ func (c *client) sendKeymap() error {
 const (
 	keyLeftAlt = 56
 	keyReturn  = 28
-	keyJ       = 36
 	keyK       = 37
 
 	modMask1 = 1 << 3 // Mod1, Alt
