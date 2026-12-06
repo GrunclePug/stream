@@ -108,21 +108,32 @@ func TestTiling(t *testing.T) {
 		probe{name: "stack b", x: 0.75, y: 0.5, rgb: green},
 	))
 
-	// Hovering focuses the window under the pointer.
-	c.movePointer(w/4, h/2, w, h)
-	c.movePointer(3*w/4, h/2, w, h)
-	c.click()
-	s.expect("hover focuses the stack window", colours(
+	masterFocused := colours(
+		probe{name: "master border", x: 0, y: 0.5, dx: border / 2, rgb: magenta},
+		probe{name: "stack border", x: 1, y: 0.5, dx: -border / 2, rgb: cyan},
+	)
+	stackFocused := colours(
 		probe{name: "master border", x: 0, y: 0.5, dx: border / 2, rgb: cyan},
 		probe{name: "stack border", x: 1, y: 0.5, dx: -border / 2, rgb: magenta},
-	))
+	)
+
+	// Hovering focuses the window under the pointer.
+	c.movePointer(w/4, h/2, w, h)
+	s.expect("hover focuses the master window", masterFocused)
+	c.movePointer(3*w/4, h/2, w, h)
+	s.expect("hover focuses the stack window", stackFocused)
 
 	// Mod+k moves focus back to the master window.
 	c.altKey(keyK)
-	s.expect("Alt+k focuses the master window", colours(
-		probe{name: "master border", x: 0, y: 0.5, dx: border / 2, rgb: magenta},
-		probe{name: "stack border", x: 1, y: 0.5, dx: -border / 2, rgb: cyan},
-	))
+	s.expect("Alt+k focuses the master window", masterFocused)
+
+	// Clicking focuses the window under the still pointer.
+	c.click()
+	s.expect("click focuses the stack window", stackFocused)
+
+	// Back to the master window for what follows.
+	c.altKey(keyK)
+	s.expect("Alt+k focuses the master window again", masterFocused)
 
 	// streamctl drives the same commands: monocle shows only the focused
 	// window, over the whole output.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,8 +49,12 @@ func startSession(t *testing.T, cfg string) *session {
 	}
 
 	// A short directory of its own: Wayland socket paths are capped at 108
-	// bytes, and t.TempDir's names are long.
-	rt, err := os.MkdirTemp("", "swm-it-")
+	// bytes, and t.TempDir's names are long, as a TMPDIR can be.
+	base := os.TempDir()
+	if len(base) > 60 {
+		base = "/tmp"
+	}
+	rt, err := os.MkdirTemp(base, "swm-it-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,27 +65,19 @@ func startSession(t *testing.T, cfg string) *session {
 	if err := os.WriteFile(s.cfg, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.build("swm", "streamctl")
+	// Nothing started here may reach the desktop the tests run on.
+	host := scrubEnv(os.Environ(), "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "WAYLAND_SOCKET",
+		"DISPLAY", "DBUS_SESSION_BUS_ADDRESS")
+	s.build(host, "swm", "streamctl")
 
-	s.env = []string{
-		"XDG_RUNTIME_DIR=" + rt,
-		"XDG_CONFIG_HOME=" + filepath.Join(tmp, "config-home"),
+	s.env = append(scrubEnv(host, "XDG_CONFIG_HOME"),
+		"XDG_RUNTIME_DIR="+rt,
+		"XDG_CONFIG_HOME="+filepath.Join(tmp, "config-home"),
 		"WLR_BACKENDS=headless",
 		"WLR_HEADLESS_OUTPUTS=1",
 		"WLR_LIBINPUT_NO_DEVICES=1",
 		"WLR_RENDERER=pixman",
-	}
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		switch name {
-		case "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "WAYLAND_SOCKET",
-			"DISPLAY", "DBUS_SESSION_BUS_ADDRESS":
-		default:
-			if !strings.HasPrefix(name, "WLR_") {
-				s.env = append(s.env, kv)
-			}
-		}
-	}
+	)
 
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -90,7 +87,8 @@ func startSession(t *testing.T, cfg string) *session {
 
 	// river's init writes the display name where the test can read it.
 	dpyFile := filepath.Join(tmp, "display")
-	s.start("river", "river", "-no-xwayland", "-c", `printf %s "$WAYLAND_DISPLAY" > `+dpyFile)
+	s.start("river", []string{"STREAM_ITEST_DISPLAY_FILE=" + dpyFile},
+		"river", "-no-xwayland", "-c", `printf %s "$WAYLAND_DISPLAY" > "$STREAM_ITEST_DISPLAY_FILE"`)
 	if err := waitFor(func() error {
 		b, err := os.ReadFile(dpyFile)
 		if err != nil || len(b) == 0 {
@@ -103,7 +101,7 @@ func startSession(t *testing.T, cfg string) *session {
 	}
 	s.env = append(s.env, "WAYLAND_DISPLAY="+s.display)
 
-	s.start("swm", filepath.Join(s.bin, "swm"), "-config", s.cfg, "-log-level", "debug")
+	s.start("swm", nil, filepath.Join(s.bin, "swm"), "-config", s.cfg, "-log-level", "debug")
 	ctx, cancel := context.WithTimeout(t.Context(), settle)
 	defer cancel()
 	if out, err := s.command(ctx, filepath.Join(s.bin, "streamctl"), "wait").CombinedOutput(); err != nil {
@@ -112,13 +110,26 @@ func startSession(t *testing.T, cfg string) *session {
 	return s
 }
 
+// scrubEnv returns env without the named variables, and without any WLR_
+// variable.
+func scrubEnv(env []string, names ...string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(names, name) && !strings.HasPrefix(name, "WLR_") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // build compiles the stream programs into s.bin. go test puts its own go
 // first in PATH.
-func (s *session) build(progs ...string) {
+func (s *session) build(env []string, progs ...string) {
 	s.t.Helper()
 	for _, p := range progs {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(s.bin, p), "github.com/grunclepug/stream/cmd/"+p)
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		cmd.Env = append(env, "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			s.t.Fatalf("build %s: %v\n%s", p, err, out)
 		}
@@ -131,9 +142,10 @@ func (s *session) command(ctx context.Context, name string, args ...string) *exe
 	return cmd
 }
 
-// start runs a program for the rest of the test, logging to a file. It is
-// stopped by its PID at cleanup: SIGTERM, then SIGKILL if it hangs.
-func (s *session) start(label, name string, args ...string) {
+// start runs a program for the rest of the test, with extra added to the
+// session's environment, logging to a file. It is stopped by its PID at
+// cleanup: SIGTERM, then SIGKILL if it hangs.
+func (s *session) start(label string, extra []string, name string, args ...string) {
 	s.t.Helper()
 	logPath := filepath.Join(s.t.TempDir(), label+".log")
 	logf, err := os.Create(logPath)
@@ -143,7 +155,7 @@ func (s *session) start(label, name string, args ...string) {
 	s.logs = append(s.logs, logPath)
 
 	cmd := exec.Command(name, args...)
-	cmd.Env = s.env
+	cmd.Env = append(slices.Clip(s.env), extra...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	if err := cmd.Start(); err != nil {
 		logf.Close()
