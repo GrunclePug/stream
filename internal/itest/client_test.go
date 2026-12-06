@@ -1,0 +1,358 @@
+//go:build headless
+
+package itest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"hazelnut.eclair.cafe/wlcl"
+
+	"github.com/grunclepug/stream/internal/itest/proto"
+)
+
+// client is a Wayland client in the session: it opens windows filled with a
+// solid colour, so screenshots show exactly where each one is, and drives a
+// virtual keyboard and pointer.
+//
+// One goroutine runs conn.Dispatch and owns every event handler. The test
+// goroutine creates objects and sends requests only inside conn.DoSync, which
+// waits until no handler runs, and then flushes.
+type client struct {
+	proto.WlRegistryStub
+	proto.XdgWmBaseStub
+
+	t      *testing.T
+	conn   *wlcl.Connection
+	shmDir string
+	start  time.Time
+
+	display    proto.WlDisplay
+	registry   proto.WlRegistry
+	compositor proto.WlCompositor
+	shm        proto.WlShm
+	wmBase     proto.XdgWmBase
+	seat       proto.WlSeat
+	vkbdMgr    proto.ZwpVirtualKeyboardManagerV1
+	vptrMgr    proto.ZwlrVirtualPointerManagerV1
+
+	keyboard proto.ZwpVirtualKeyboardV1
+	pointer  proto.ZwlrVirtualPointerV1
+
+	errMu sync.Mutex
+	err   error // the first error inside a handler
+}
+
+// connect connects to the session's compositor, binds the globals the tests
+// need and starts dispatching. The connection closes when the test ends.
+func (s *session) connect() *client {
+	t := s.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), settle)
+	defer cancel()
+	conn, err := wlcl.Connect(ctx, filepath.Join(s.runtime, s.display))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	c := &client{t: t, conn: conn, shmDir: s.runtime, start: time.Now()}
+	c.display = proto.CreateDisplay(conn)
+	c.registry = c.display.GetRegistry()
+	c.registry.SetUserData(c)
+	if err := wlcl.Roundtrip(ctx, c.display); err != nil {
+		conn.Close()
+		t.Fatalf("roundtrip: %v", err)
+	}
+	for _, g := range []struct {
+		name string
+		set  bool
+	}{
+		{proto.WlCompositorName, c.compositor.IsSet()},
+		{proto.WlShmName, c.shm.IsSet()},
+		{proto.XdgWmBaseName, c.wmBase.IsSet()},
+		{proto.WlSeatName, c.seat.IsSet()},
+		{proto.ZwpVirtualKeyboardManagerV1Name, c.vkbdMgr.IsSet()},
+		{proto.ZwlrVirtualPointerManagerV1Name, c.vptrMgr.IsSet()},
+	} {
+		if !g.set {
+			conn.Close()
+			t.Fatalf("the compositor has no %s", g.name)
+		}
+	}
+	c.wmBase.SetUserData(c)
+	c.keyboard = c.vkbdMgr.CreateVirtualKeyboard(c.seat)
+	if err := c.sendKeymap(); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	c.pointer = c.vptrMgr.CreateVirtualPointer(c.seat)
+
+	dctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		for {
+			if err := conn.Dispatch(dctx); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		stop()
+		err := <-done
+		conn.Close()
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("dispatch: %v", err)
+		}
+		if err := c.handlerErr(); err != nil {
+			t.Errorf("client: %v", err)
+		}
+	})
+	c.flush()
+	return c
+}
+
+func (c *client) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface string, version uint32) {
+	switch iface {
+	case proto.WlCompositorName:
+		c.compositor = proto.As[proto.WlCompositor](c.registry.Bind(name, iface, 4))
+	case proto.WlShmName:
+		c.shm = proto.As[proto.WlShm](c.registry.Bind(name, iface, 1))
+	case proto.XdgWmBaseName:
+		c.wmBase = proto.As[proto.XdgWmBase](c.registry.Bind(name, iface, 1))
+	case proto.WlSeatName:
+		if !c.seat.IsSet() {
+			c.seat = proto.As[proto.WlSeat](c.registry.Bind(name, iface, 1))
+		}
+	case proto.ZwpVirtualKeyboardManagerV1Name:
+		c.vkbdMgr = proto.As[proto.ZwpVirtualKeyboardManagerV1](c.registry.Bind(name, iface, 1))
+	case proto.ZwlrVirtualPointerManagerV1Name:
+		c.vptrMgr = proto.As[proto.ZwlrVirtualPointerManagerV1](c.registry.Bind(name, iface, 1))
+	}
+}
+
+func (c *client) HandleXdgWmBasePing(ctx context.Context, serial uint32) {
+	c.wmBase.Pong(serial)
+}
+
+func (c *client) fail(err error) {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	if c.err == nil {
+		c.err = err
+	}
+}
+
+func (c *client) handlerErr() error {
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	return c.err
+}
+
+// do runs fn with the dispatching goroutine held off, then flushes.
+func (c *client) do(fn func()) {
+	c.t.Helper()
+	c.conn.DoSync(fn)
+	c.flush()
+}
+
+func (c *client) flush() {
+	c.t.Helper()
+	if err := c.conn.Flush(); err != nil {
+		c.t.Fatalf("flush: %v", err)
+	}
+	if err := c.handlerErr(); err != nil {
+		c.t.Fatalf("client: %v", err)
+	}
+}
+
+// shmFile returns an unlinked file of size bytes in the runtime directory,
+// for wl_shm pools and the keymap.
+func (c *client) shmFile(size int) (*os.File, error) {
+	f, err := os.CreateTemp(c.shmDir, "shm-")
+	if err != nil {
+		return nil, err
+	}
+	os.Remove(f.Name())
+	if err := f.Truncate(int64(size)); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// passFD returns a duplicate of f's descriptor for a request, which takes
+// ownership of what it is given.
+func passFD(f *os.File) (int, error) {
+	return syscall.Dup(int(f.Fd()))
+}
+
+// keymap is the US layout from the system's xkeyboard-config, where Alt is
+// Mod1.
+const keymap = `xkb_keymap {
+	xkb_keycodes { include "evdev+aliases(qwerty)" };
+	xkb_types    { include "complete" };
+	xkb_compat   { include "complete" };
+	xkb_symbols  { include "pc+us+inet(evdev)" };
+};
+`
+
+func (c *client) sendKeymap() error {
+	data := append([]byte(keymap), 0)
+	f, err := c.shmFile(len(data))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(data, 0); err != nil {
+		return err
+	}
+	fd, err := passFD(f)
+	if err != nil {
+		return err
+	}
+	const formatXKBV1 = 1
+	c.keyboard.Keymap(formatXKBV1, fd, uint32(len(data)))
+	return nil
+}
+
+// Evdev key codes (linux/input-event-codes.h) and xkb modifier masks.
+const (
+	keyLeftAlt = 56
+	keyReturn  = 28
+	keyJ       = 36
+	keyK       = 37
+
+	modMask1 = 1 << 3 // Mod1, Alt
+
+	btnLeft = 0x110
+)
+
+func (c *client) now() uint32 { return uint32(time.Since(c.start).Milliseconds()) }
+
+// altKey presses and releases key with Alt held, as a person would.
+func (c *client) altKey(key uint32) {
+	c.do(func() {
+		kb := c.keyboard
+		kb.Key(c.now(), keyLeftAlt, 1)
+		kb.Modifiers(modMask1, 0, 0, 0)
+		kb.Key(c.now(), key, 1)
+		kb.Key(c.now(), key, 0)
+		kb.Key(c.now(), keyLeftAlt, 0)
+		kb.Modifiers(0, 0, 0, 0)
+	})
+}
+
+// movePointer puts the pointer at x, y on an output of size w×h.
+func (c *client) movePointer(x, y, w, h int) {
+	c.do(func() {
+		c.pointer.MotionAbsolute(c.now(), uint32(x), uint32(y), uint32(w), uint32(h))
+		c.pointer.Frame()
+	})
+}
+
+// click presses and releases the left button.
+func (c *client) click() {
+	c.do(func() {
+		c.pointer.Button(c.now(), btnLeft, 1)
+		c.pointer.Frame()
+		c.pointer.Button(c.now(), btnLeft, 0)
+		c.pointer.Frame()
+	})
+}
+
+// window is a toplevel that fills whatever size it is given with one colour.
+type window struct {
+	proto.XdgToplevelStub
+
+	c       *client
+	rgb     uint32
+	surface proto.WlSurface
+	xdgSurf proto.XdgSurface
+	top     proto.XdgToplevel
+	buffer  proto.WlBuffer
+
+	pendingW, pendingH int32
+	w, h               int32
+}
+
+// openWindow maps a new window filled with rgb (0xRRGGBB).
+func (c *client) openWindow(title string, rgb uint32) *window {
+	w := &window{c: c, rgb: rgb}
+	c.do(func() {
+		w.surface = c.compositor.CreateSurface()
+		w.xdgSurf = c.wmBase.GetXdgSurface(w.surface)
+		w.xdgSurf.SetUserData(w)
+		w.top = w.xdgSurf.GetToplevel()
+		w.top.SetUserData(w)
+		w.top.SetTitle(title)
+		w.top.SetAppId("stream-itest")
+		w.surface.Commit()
+	})
+	return w
+}
+
+func (w *window) HandleXdgToplevelConfigure(ctx context.Context, width, height int32, states []byte) {
+	w.pendingW, w.pendingH = width, height
+}
+
+func (w *window) HandleXdgSurfaceConfigure(ctx context.Context, serial uint32) {
+	w.xdgSurf.AckConfigure(serial)
+	width, height := w.pendingW, w.pendingH
+	if width <= 0 || height <= 0 {
+		width, height = 200, 200
+	}
+	if width != w.w || height != w.h || !w.buffer.IsSet() {
+		buf, err := w.c.solidBuffer(width, height, w.rgb)
+		if err != nil {
+			w.c.fail(fmt.Errorf("buffer %dx%d: %w", width, height, err))
+			return
+		}
+		old := w.buffer
+		w.buffer, w.w, w.h = buf, width, height
+		w.surface.Attach(buf, 0, 0)
+		w.surface.DamageBuffer(0, 0, width, height)
+		w.surface.Commit()
+		if old.IsSet() {
+			old.Destroy()
+		}
+		return
+	}
+	w.surface.Commit()
+}
+
+// solidBuffer returns an XRGB8888 buffer of the given size filled with rgb.
+func (c *client) solidBuffer(width, height int32, rgb uint32) (proto.WlBuffer, error) {
+	stride := width * 4
+	size := int(stride * height)
+	f, err := c.shmFile(size)
+	if err != nil {
+		return proto.WlBuffer{}, err
+	}
+	defer f.Close()
+	data, err := syscall.Mmap(int(f.Fd()), 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return proto.WlBuffer{}, fmt.Errorf("mmap: %w", err)
+	}
+	px := []byte{byte(rgb), byte(rgb >> 8), byte(rgb >> 16), 0xff} // little-endian XRGB
+	for i := 0; i < len(data); i += 4 {
+		copy(data[i:], px)
+	}
+	if err := syscall.Munmap(data); err != nil {
+		return proto.WlBuffer{}, fmt.Errorf("munmap: %w", err)
+	}
+	fd, err := passFD(f)
+	if err != nil {
+		return proto.WlBuffer{}, err
+	}
+	pool := c.shm.CreatePool(fd, int32(size))
+	buf := pool.CreateBuffer(0, width, height, stride, proto.WlShmFormatXrgb8888)
+	pool.Destroy()
+	return buf, nil
+}
