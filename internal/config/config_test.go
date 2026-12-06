@@ -436,3 +436,34 @@ func TestParseScratchpadErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestPath(t *testing.T) {
+	tests := []struct {
+		name, xdg, home, want string
+	}{
+		{"xdg set", "/x/cfg", "/home/u", "/x/cfg/stream/config"},
+		{"xdg empty", "", "/home/u", "/home/u/.config/stream/config"},
+		{"xdg relative", "rel/cfg", "/home/u", "/home/u/.config/stream/config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", tt.xdg)
+			t.Setenv("HOME", tt.home)
+			got, err := Path()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("Path() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPathNoHome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	if _, err := Path(); err == nil {
+		t.Error("Path() with no HOME or XDG_CONFIG_HOME: want an error")
+	}
+}

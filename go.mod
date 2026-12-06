@@ -1,13 +1,16 @@
 module github.com/grunclepug/stream
 
-go 1.27.3
+go 1.27.4
 
 tool (
 	hazelnut.eclair.cafe/wlcl/cmd/wlclgen
 	honnef.co/go/tools/cmd/staticcheck
 )
 
-require hazelnut.eclair.cafe/wlcl v1.1.2
+require (
+	github.com/grunclepug/rig v0.1.0
+	hazelnut.eclair.cafe/wlcl v1.1.2
+)
 
 require (
 	github.com/BurntSushi/toml v1.4.1-0.20240526193622-a339e1f7089c // indirect
