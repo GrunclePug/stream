@@ -41,6 +41,8 @@ type client struct {
 	shm        proto.WlShm
 	wmBase     proto.XdgWmBase
 	seat       proto.WlSeat
+	output     proto.WlOutput
+	lockMgr    proto.ExtSessionLockManagerV1
 	vkbdMgr    proto.ZwpVirtualKeyboardManagerV1
 	vptrMgr    proto.ZwlrVirtualPointerManagerV1
 
@@ -152,6 +154,10 @@ func (c *client) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface 
 		if !c.seat.IsSet() {
 			c.seat = proto.As[proto.WlSeat](c.registry.Bind(name, iface, 1))
 		}
+	case proto.WlOutputName:
+		c.output = proto.As[proto.WlOutput](c.registry.Bind(name, iface, 1))
+	case proto.ExtSessionLockManagerV1Name:
+		c.lockMgr = proto.As[proto.ExtSessionLockManagerV1](c.registry.Bind(name, iface, 1))
 	case proto.ZwpVirtualKeyboardManagerV1Name:
 		c.vkbdMgr = proto.As[proto.ZwpVirtualKeyboardManagerV1](c.registry.Bind(name, iface, 1))
 	case proto.ZwlrVirtualPointerManagerV1Name:

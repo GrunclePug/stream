@@ -13,7 +13,7 @@ The focused window has the `border-focused` colour and gets the keyboard.
 
 stream never moves the pointer for you.
 
-Launchers, lock screens and other overlays take the keyboard while they're open, and give it back when they close.
+Launchers and other overlays take the keyboard while they're open and give it back when they close. After you unlock the session, you can type straight away in the focused window unless an overlay still has the keyboard.
 
 ## The mouse
 

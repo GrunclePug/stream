@@ -1,6 +1,7 @@
 package wm
 
 import (
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -258,5 +259,34 @@ func TestForgetLastWindowResendsClearFocus(t *testing.T) {
 	}
 	if !s.resend {
 		t.Fatal("resend = false after forgetting sent window with no fallback; syncFocus would skip ClearFocus")
+	}
+}
+
+func TestUnlockResendsFocusPerSeat(t *testing.T) {
+	w := &Window{}
+	window := &Seat{focused: w, sent: w}
+	empty := &Seat{}
+	exclusive := &Seat{focused: w, sent: w, layerFocus: layerFocusExclusive}
+	onDemand := &Seat{focused: w, sent: w, layerFocus: layerFocusNonExclusive}
+	wm := &WM{
+		log:    slog.New(slog.DiscardHandler),
+		locked: true,
+		seats:  []*Seat{window, empty, exclusive, onDemand},
+	}
+
+	wm.HandleRiverWindowManagerV1SessionUnlocked(t.Context())
+	if wm.locked {
+		t.Error("session still locked")
+	}
+	if window.focused != w || !window.resend {
+		t.Error("unlock should resend focus for the selected window")
+	}
+	if !empty.resend {
+		t.Error("unlock should resend clear focus on an empty seat")
+	}
+	for _, s := range []*Seat{exclusive, onDemand} {
+		if s.focused != w || s.sent != w || s.resend {
+			t.Errorf("unlock disturbed layer focus %d", s.layerFocus)
+		}
 	}
 }

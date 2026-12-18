@@ -295,6 +295,13 @@ func (wm *WM) HandleRiverWindowManagerV1SessionLocked(ctx context.Context) {
 func (wm *WM) HandleRiverWindowManagerV1SessionUnlocked(ctx context.Context) {
 	wm.log.Debug("session unlocked")
 	wm.locked = false
+	// river clears focus on unlock and restores layer focus itself.
+	// Resend window focus even if our selection didn't change.
+	for _, s := range wm.seats {
+		if s.layerFocus == layerFocusNone {
+			s.resend = true
+		}
+	}
 }
 
 // poke asks river for a manage sequence. It is the one thing other

@@ -32,7 +32,7 @@ type Seat struct {
 	output  *Output // the focused monitor, dwm's selmon
 
 	// sent is the window river was last asked to focus. When river's focus
-	// may differ (a layer surface took it), resend is set.
+	// may differ (a layer surface or lock screen took it), resend is set.
 	sent   *Window
 	resend bool
 
