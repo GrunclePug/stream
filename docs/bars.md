@@ -84,7 +84,8 @@ Bind clicks to `streamctl` commands, such as `streamctl view 3`. Commands act on
 
 "custom/config": {
   "exec": "streamctl waybar config",
-  "return-type": "json"
+  "return-type": "json",
+  "escape": true
 }
 ```
 
@@ -96,7 +97,7 @@ Tags 2 to 9 are copies of tag 1 with the number changed in all four places. The 
 | `layout` | The layout, with the master count when it isn't 1. | |
 | `mode` | The binding mode, hidden in the normal mode. | |
 | `title` | The focused window's title. Keep `"escape": true`, since titles can hold `<` and `&`. | |
-| `config` | A notice when the config has errors or warnings, with the details in its tooltip. | `error` or `warning` |
+| `config` | A notice when the config has errors or warnings, with the details in its tooltip. Keep `"escape": true` here too, or waybar shows an empty tooltip when they hold `<` or `&`. | `error` or `warning` |
 
 waybar hides a module while its text is empty. A module writes a line only when what it shows changes, not on every change of state.
 
