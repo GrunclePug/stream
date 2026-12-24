@@ -1,5 +1,5 @@
 # stream version
-VERSION = 0.3.3
+VERSION = 0.3.4
 
 # paths
 PREFIX = /usr/local

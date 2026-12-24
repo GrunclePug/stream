@@ -142,7 +142,7 @@ stream itself only draws borders. The rest of the theme, for foot, mako, tmux, d
 
 * `make run`: build a development `swm` and run it in river, nested in a window when started from a Wayland session.
 * `make test`: run the tests.
-* `make itest`: run the integration tests, which start `swm` in a headless river, drive it with a virtual keyboard and pointer, and check grim screenshots and keyboard input after unlocking. They skip when river or grim is missing.
+* `make itest`: run the integration tests, which start `swm` in a headless river, drive it with a virtual keyboard and pointer, and check grim screenshots, the keyboard focus and `streamctl`'s output. They skip when river or grim is missing.
 * `make lint`: run `go vet` and staticcheck.
 * `make build`: build `bin/swm` and `bin/streamctl`.
 * `make clean`: remove build output and generated code.
