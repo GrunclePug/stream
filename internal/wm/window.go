@@ -2,6 +2,7 @@ package wm
 
 import (
 	"context"
+	"time"
 
 	"github.com/grunclepug/stream/internal/layout"
 	"github.com/grunclepug/stream/internal/proto"
@@ -60,10 +61,11 @@ type Window struct {
 	weight float64
 
 	// resizing is set during a resize, which drags the edges in dragged. The
-	// opposite edges stay in place, whatever size the window takes, until it
-	// has taken one.
-	resizing bool
-	dragged  uint32
+	// opposite edges stay in place, whatever sizes the window takes, up to
+	// resizeWait after resizeEnd or until it's moved, tiled or fullscreen.
+	resizing  bool
+	resizeEnd time.Time
+	dragged   uint32
 
 	fullscreen        bool
 	fullscreenOn      *Output // where river was last asked to show it fullscreen
@@ -127,6 +129,7 @@ func (w *Window) setFullscreen(on bool) {
 	}
 	w.fullscreen = on
 	if on {
+		w.settle()
 		w.obj.Fullscreen(w.output.obj)
 		w.fullscreenOn = w.output
 		w.obj.InformFullscreen()
@@ -199,17 +202,23 @@ func (w *Window) box() layout.Rect {
 	return b
 }
 
+// resizeWait is how long a slow window has to follow a resize. A change of size
+// after that is its own.
+const resizeWait = 2 * time.Second
+
 // settle ends what a resize kept in place: from here on, the window's top left
 // corner stays put.
 func (w *Window) settle() {
-	b := w.box()
-	w.float.X, w.float.Y = b.X, b.Y
-	w.dragged = 0
+	if w.dragged != 0 {
+		b := w.box()
+		w.float.X, w.float.Y = b.X, b.Y
+		w.dragged = 0
+	}
 }
 
 // untile gives a tiled window the floating geometry it has on screen.
 func (w *Window) untile() {
-	w.float, w.tiled, w.dragged = w.box(), false, 0
+	w.float, w.tiled = w.box(), false
 }
 
 // shiftFloat keeps a window's place relative to its output when that moves, or
@@ -281,6 +290,9 @@ func (w *Window) HandleRiverWindowV1DimensionsHint(ctx context.Context, minW, mi
 
 func (w *Window) HandleRiverWindowV1Dimensions(ctx context.Context, width, height int32) {
 	if width != w.width || height != w.height {
+		if !w.resizing && time.Since(w.resizeEnd) > resizeWait {
+			w.settle()
+		}
 		w.resized = true
 	}
 	w.width, w.height = width, height

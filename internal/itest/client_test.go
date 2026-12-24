@@ -347,6 +347,12 @@ type windowSpec struct {
 	parent *window // it's a dialog of this window
 }
 
+// configure is a size swm asked a window to take.
+type configure struct {
+	serial uint32
+	w, h   int32
+}
+
 // window is a toplevel that fills whatever size it is given with one colour.
 type window struct {
 	proto.XdgToplevelStub
@@ -361,10 +367,9 @@ type window struct {
 	pendingW, pendingH int32
 	curW, curH         int32
 
-	// A stalled window leaves configures unanswered, the last one in serial,
-	// until resume.
+	// A stalled window leaves configures unanswered, in held, until resume.
 	stalled bool
-	serial  uint32
+	held    []configure
 
 	closed bool // swm asked it to close
 	gone   bool // close destroyed it
@@ -394,10 +399,26 @@ func (w *window) resume() {
 	w.c.t.Helper()
 	w.c.do(func() {
 		w.stalled = false
-		if w.serial != 0 {
-			w.answer(w.serial)
+		if n := len(w.held); n > 0 {
+			w.answer(w.held[n-1])
+			w.held = nil
 		}
 	})
+}
+
+// answerHeld answers the configures that came in since stall, oldest first, and
+// calls shown with the size after each. river doesn't tell swm about a late
+// answer in the 100 ms after a manage sequence, which each screenshot starts, so
+// it waits that out.
+func (w *window) answerHeld(shown func(width, height int32)) {
+	w.c.t.Helper()
+	var held []configure
+	w.c.do(func() { held, w.held = w.held, nil })
+	for _, cfg := range held {
+		time.Sleep(200 * time.Millisecond)
+		w.c.do(func() { w.answer(cfg) })
+		shown(cfg.w, cfg.h)
+	}
 }
 
 // openWindow maps a new window filled with rgb (0xRRGGBB).
@@ -440,15 +461,19 @@ func (w *window) HandleXdgToplevelConfigure(ctx context.Context, width, height i
 }
 
 func (w *window) HandleXdgSurfaceConfigure(ctx context.Context, serial uint32) {
-	w.serial = serial
-	if !w.stalled && !w.gone { // one can still arrive for a window that is gone
-		w.answer(serial)
+	cfg := configure{serial, w.pendingW, w.pendingH}
+	switch {
+	case w.gone: // one can still arrive for a window that is gone
+	case w.stalled:
+		w.held = append(w.held, cfg)
+	default:
+		w.answer(cfg)
 	}
 }
 
-func (w *window) answer(serial uint32) {
-	w.xdgSurf.AckConfigure(serial)
-	width, height := w.pendingW, w.pendingH
+func (w *window) answer(cfg configure) {
+	w.xdgSurf.AckConfigure(cfg.serial)
+	width, height := cfg.w, cfg.h
 	switch {
 	case w.fixed, width <= 0, height <= 0:
 		width, height = w.w, w.h

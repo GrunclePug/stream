@@ -3,6 +3,7 @@ package wm
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/grunclepug/stream/internal/layout"
 	"github.com/grunclepug/stream/internal/proto"
@@ -216,7 +217,7 @@ func (s *Seat) endOp() {
 	s.wm.log.Debug("drag end", "op", s.op.kind.String(), "dx", s.op.dx, "dy", s.op.dy)
 	if s.op.kind == opResize {
 		s.op.w.obj.InformResizeEnd()
-		s.op.w.resizing = false
+		s.op.w.resizing, s.op.w.resizeEnd = false, time.Now()
 	}
 	s.obj.OpEnd()
 	s.op = pointerOp{}

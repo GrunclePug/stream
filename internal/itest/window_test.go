@@ -2,7 +2,11 @@
 
 package itest
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+	"time"
+)
 
 // Of two fullscreen windows, the focused one is on top.
 func TestFullscreenOverFullscreen(t *testing.T) {
@@ -136,7 +140,7 @@ func TestResizeKeepsCorner(t *testing.T) {
 }
 
 // A window that is slow to follow a resize keeps that corner as well, also when
-// it catches up after the button is released.
+// it catches up one size at a time after the button is released.
 func TestSlowResizeKeepsCorner(t *testing.T) {
 	s := startSession(t, config)
 	c := s.connect()
@@ -150,10 +154,64 @@ func TestSlowResizeKeepsCorner(t *testing.T) {
 	s.expect("a floats", corner)
 
 	w.stall()
-	c.altDrag(btnRight, 100, 100, 300, 200, outputW, outputH)
+	c.movePointer(100, 100, outputW, outputH)
+	c.altPress(btnRight)
+	for _, x := range []int{150, 200, 300} {
+		c.movePointer(x, 50+x/2, outputW, outputH)
+		s.streamctl("mode", "normal")
+		s.streamctl("mode", "normal")
+	}
+	c.altRelease(btnRight)
 	s.streamctl("mode", "normal")
 	s.streamctl("mode", "normal")
-	w.resume()
-	s.expect("a is smaller", colours(probe{name: "top left", x: 0.1, y: 0.1, rgb: black}))
-	s.expect("the other corner stayed", corner)
+	w.answerHeld(func(width, height int32) {
+		left, top := float64(1276-width), float64(716-height)
+		s.expect(fmt.Sprintf("the other corner stayed at %dx%d", width, height), colours(
+			probe{name: "top left", x: (left + 2) / outputW, y: (top + 2) / outputH, rgb: red},
+			probe{name: "left border", x: (left - 2) / outputW, y: 0.5, rgb: magenta},
+			probe{name: "bottom right", x: 1274. / outputW, y: 714. / outputH, rgb: red},
+			probe{name: "right border", x: 1278. / outputW, y: 0.6, rgb: magenta},
+		))
+	})
+}
+
+// A window that goes fullscreen or into a tile right after a resize floats again
+// where it was, however long that takes.
+func TestResizeThenAway(t *testing.T) {
+	tests := []struct {
+		name       string
+		away, back [][]string // commands
+	}{
+		{"fullscreen", [][]string{{"toggle-fullscreen"}}, [][]string{{"toggle-fullscreen"}}},
+		{"tiled", [][]string{{"layout", "tile"}}, [][]string{{"tag", "2"}, {"view", "2"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startSession(t, config)
+			c := s.connect()
+			s.streamctl("view", "2")
+			s.streamctl("layout", "floating")
+			s.streamctl("view", "1")
+			s.streamctl("layout", "floating")
+			c.open(windowSpec{title: "a", rgb: red, w: 800, h: 500})
+			s.expect("a", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+			resized := colours(
+				probe{name: "top left", x: 345. / outputW, y: 215. / outputH, rgb: red},
+				probe{name: "left of it", x: 330. / outputW, y: 0.5, rgb: black},
+				probe{name: "bottom right", x: 1035. / outputW, y: 605. / outputH, rgb: red},
+			)
+			c.altDrag(btnRight, 300, 160, 400, 260, outputW, outputH)
+			s.expect("a is smaller", resized)
+
+			for _, cmd := range tt.away {
+				s.streamctl(cmd...)
+			}
+			s.expect("a fills the screen", colours(probe{name: "a", x: 0.01, y: 0.02, rgb: red}))
+			time.Sleep(2200 * time.Millisecond) // swm takes a later size for the window's own
+			for _, cmd := range tt.back {
+				s.streamctl(cmd...)
+			}
+			s.expect("a is back", resized)
+		})
+	}
 }
