@@ -246,7 +246,8 @@ func (wm *WM) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface str
 			// river forgets to tell a new window manager that the session is
 			// locked if windows were open when the last one went away, and
 			// every binding would then work at the lock screen. Stopping a
-			// window manager resets what river thinks it told.
+			// window manager resets what river thinks it told. All of this has
+			// to leave in one flush, or river can tell the stopped one.
 			last := &stoppedManager{obj: proto.As[proto.RiverWindowManagerV1](wm.registry.Bind(name, iface, windowManagerVersion))}
 			last.obj.SetUserData(last)
 			last.obj.Stop()
