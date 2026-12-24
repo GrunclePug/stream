@@ -333,6 +333,26 @@ func TestReturnKeepsFocusedOnTop(t *testing.T) {
 	}
 }
 
+// The same goes for a focused window whose own monitor is the one missing after
+// swm restarts.
+func TestRestartKeepsFocusedOnTop(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	c.open(windowSpec{title: "a", rgb: red, w: 1272, h: 712, fixed: true})
+	s.expect("a on the left monitor", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+	s.streamctl("focus-mon", "next")
+	c.open(windowSpec{title: "b", rgb: green, w: 300, h: 200, fixed: true})
+	s.expect("b on the right monitor", colours(probe{name: "b", x: 0.75, y: 0.5, rgb: green}))
+
+	c.enableOutputs()
+	s.expectOutputs()
+	s.stopSwm()
+	s.startSwm()
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	s.expectState("b focused", focusedTitle(left, "b"))
+	s.expect("b on top", colours(probe{name: "b", x: 0.9, y: 0.5, rgb: green}))
+}
+
 // Switching from one monitor to another in one go, as when a laptop is docked,
 // brings the windows onto the tag the new one shows.
 func TestSwapMonitors(t *testing.T) {

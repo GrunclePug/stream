@@ -151,6 +151,7 @@ func (wm *WM) awaitingNames() bool {
 // those of a monitor that is gone last, and focuses the window that had focus.
 func (wm *WM) finishRestore() {
 	p := &wm.persist
+	merged := false // a monitor got windows of one that is gone
 	for _, o := range p.reorder {
 		so := p.outputs[o.name]
 		if so == nil {
@@ -158,10 +159,12 @@ func (wm *WM) finishRestore() {
 		}
 		sortBy(o.clients, so.Clients)
 		sortBy(o.focusOrder, so.FocusOrder)
-		// The windows that came from elsewhere don't cover the focused one.
-		came := slices.ContainsFunc(o.clients, func(w *Window) bool { return w.parkedOn != "" })
-		if last := o.lastFocused(); came && last != nil && o.isFloating(last) {
-			wm.raise(last)
+		if slices.ContainsFunc(o.clients, func(w *Window) bool { return w.parkedOn != "" }) {
+			merged = true
+			// The windows that came don't cover the one focused last.
+			if last := o.lastFocused(); last != nil && o.isFloating(last) {
+				wm.raise(last)
+			}
 		}
 	}
 	p.reorder = p.reorder[:0]
@@ -177,7 +180,11 @@ func (wm *WM) finishRestore() {
 	if s := wm.primarySeat(); s != nil {
 		for _, w := range wm.windows {
 			if w.id == p.focus && w.visible() {
-				s.focus(w)
+				if merged {
+					s.focusRaise(w) // it may be one that came
+				} else {
+					s.focus(w)
+				}
 			}
 		}
 	}
