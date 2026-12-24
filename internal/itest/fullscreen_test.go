@@ -459,6 +459,11 @@ func TestNamedMonitorAfterRestart(t *testing.T) {
 	s.startSwm()
 	a.askFullscreen(left)
 	s.expect("a covers the left monitor", covers("a", red, 0, 0.5))
+
+	s.stopSwm()
+	a.askFullscreen(right) // it isn't just opening, although this swm hasn't seen it
+	s.startSwm()
+	s.expect("a covers the right monitor again", covers("a", red, 0.5, 1))
 }
 
 // A scratchpad that is put away stays away, whatever monitor it names.

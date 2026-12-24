@@ -24,7 +24,8 @@ type State struct {
 	Outputs map[string]*Output `json:"outputs"` // by output name
 	Windows map[string]*Window `json:"windows"` // by river window identifier
 
-	Stack         []string `json:"stack,omitempty"`          // window identifiers, the bottom one first
+	Opened        []string `json:"opened,omitempty"`         // window identifiers, the first one opened first
+	Stack         []string `json:"stack,omitempty"`          // the same, the bottom one first
 	Focused       string   `json:"focused,omitempty"`        // the focused window
 	Yielded       string   `json:"yielded,omitempty"`        // had it until a fullscreen window covered it
 	FocusedOutput string   `json:"focused_output,omitempty"` // the focused output
@@ -32,6 +33,9 @@ type State struct {
 	// Requests holds, by window identifier, what programs asked for while no monitor
 	// was there: true to enter fullscreen, false to leave it.
 	Requests map[string]bool `json:"requests,omitempty"`
+
+	// Parents holds, by the identifier of a dialog, that of the window it belongs to.
+	Parents map[string]string `json:"parents,omitempty"`
 }
 
 // Output is a monitor's place, tags and layouts.
@@ -82,7 +86,10 @@ type Rect struct {
 
 // New returns an empty state.
 func New() *State {
-	return &State{Version: version, Outputs: map[string]*Output{}, Windows: map[string]*Window{}, Requests: map[string]bool{}}
+	return &State{
+		Version: version, Outputs: map[string]*Output{}, Windows: map[string]*Window{},
+		Requests: map[string]bool{}, Parents: map[string]string{},
+	}
 }
 
 // Path returns the state file of the river session this process runs in.
