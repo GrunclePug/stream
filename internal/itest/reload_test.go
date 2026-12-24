@@ -120,3 +120,21 @@ func TestReloadChangedScratchpad(t *testing.T) {
 		probe{name: "plain", x: 0.1, y: 0.5, rgb: green},
 	))
 }
+
+// A new floating layout has the focused window on top, as the command does.
+func TestReloadFloatingLayout(t *testing.T) {
+	s := startSession(t, config+"layout monocle\n")
+	c := s.connect()
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	b := c.openWindow("b", green)
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	s.streamctl("focus", "next")
+	s.expect("a shows", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+
+	s.reload(config + "layout floating\n")
+	s.expectState("floating", layoutIs("floating"))
+	s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+}

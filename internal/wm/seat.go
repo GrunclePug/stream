@@ -65,9 +65,6 @@ type Seat struct {
 	// last manage sequence.
 	lastHovered *Window
 	locked      bool
-	// adrift is set when the output the pointer is on goes away, until river
-	// has moved the pointer to another one.
-	adrift bool
 
 	removed bool
 }
@@ -178,25 +175,23 @@ func (s *Seat) ensureOutput() {
 // can't be seen.
 func (s *Seat) ensureFocus() {
 	if y := s.yielded; y != nil && y.visible() && y.output.covering() == nil {
-		s.focusRaise(y)
+		s.focusRaise(y.output.lastFocused()) // y, or one that opened since
 	}
 	w := s.focused
 	if s.output == nil || (w != nil && w.output == nil) {
 		return // the focused window waits for its output to come back
 	}
-	last := s.output.lastFocused()
-	if w == nil || w.output != s.output || !w.visible() {
-		w = last
+	last, f := s.output.lastFocused(), s.output.covering()
+	if w == nil || w.output != s.output || !w.visible() || (f != nil && w.fullscreen) {
+		w = last // which is f, if there is one
 	}
-	if f := s.output.covering(); f != nil && f != w {
+	if f != nil && f != w {
 		w.output.touch(w)
 		w.waiting = true
 		s.focusRaise(f)
 		s.yielded = w
 	} else if w != s.focused || w != last {
 		s.focusRaise(w)
-	} else if w != nil {
-		w.output.touch(w) // it may just have come here from another output
 	}
 }
 
@@ -205,6 +200,11 @@ func (s *Seat) focusOutput(o *Output) {
 	s.output = o
 	s.focus(o.lastFocused())
 }
+
+// relayWait is how long pointer motion means nothing after an output went away
+// or moved. river moves the pointer along then, in steps that it reports before
+// or after the change itself.
+const relayWait = 300 * time.Millisecond
 
 // manageInput turns pointer events into focus changes. As in dwm, focus
 // follows the pointer only when it moves onto another window, and not when one
@@ -216,9 +216,8 @@ func (s *Seat) manageInput() {
 	// means nothing to the windows, nor does what it's over after unlocking.
 	locked := s.locked || s.wm.locked
 	s.locked = s.wm.locked
-	// Nor does river moving it off an output that went away.
-	adrift := s.adrift
-	s.adrift = adrift && !s.moved && s.wm.outputAt(s.px, s.py) == nil
+	// Nor does river moving it when an output went away.
+	relaid := time.Since(s.wm.relaid) < relayWait
 
 	if w := s.interacted; w != nil && w.output != nil && !locked {
 		s.focusRaise(w)
@@ -226,7 +225,7 @@ func (s *Seat) manageInput() {
 		// takes it back, also for the window that was focused already.
 		s.resend = true
 	}
-	if s.moved && !locked && !adrift {
+	if s.moved && !locked && !relaid {
 		switch h := s.hovered; {
 		case h != nil && h.output != nil && h != s.lastHovered:
 			s.focus(h)

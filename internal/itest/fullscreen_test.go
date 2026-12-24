@@ -3,7 +3,6 @@
 package itest
 
 import (
-	"fmt"
 	"image"
 	"testing"
 	"time"
@@ -43,6 +42,10 @@ func TestFullscreenOverFullscreen(t *testing.T) {
 			b := c.open(windowSpec{title: "b", rgb: green, fullscreen: asks})
 			s.expect("b covers a", covers("b", green, 0, 1))
 			c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+			s.stopSwm()
+			s.startSwm()
+			c.await("b did not get the keyboard back", func() bool { return kb.focus == b.surface })
+			s.expect("b covers a after a restart", covers("b", green, 0, 1))
 
 			b.close()
 			s.expect("a shows again", covers("a", red, 0, 1))
@@ -63,12 +66,8 @@ func TestOpenBehindFullscreen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, c, kb, a := startFullscreen(t, config)
 			b := c.openWindow("b", green)
-			s.expectState("b on the tag, a focused", func(st wmState) error {
-				if b.curW == 0 {
-					return fmt.Errorf("b is not there yet")
-				}
-				return focusedTitle(left, "a")(st)
-			})
+			c.await("b did not open", func() bool { return b.curW > 0 })
+			s.expectState("a still focused", focusedTitle(left, "a"))
 			s.streamctl("mode", "normal")
 			c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
 			s.expect("a still covers all", covers("a", red, 0, 1))
@@ -124,6 +123,28 @@ func TestBehindFullscreenRestart(t *testing.T) {
 	s.expect("a still covers all", covers("a", red, 0, 1))
 	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
 	s.streamctl("toggle-fullscreen")
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+}
+
+// So it is with one that was there before, which had the keyboard first.
+func TestBehindFullscreenRestartWithTwo(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	b := c.openWindow("b", green)
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	a.askFullscreen("")
+	s.expect("a fullscreen", covers("a", red, 0, 1))
+	d := c.openWindow("d", blue)
+	c.await("d did not open", func() bool { return d.curW > 0 })
+	s.stopSwm()
+	s.startSwm()
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+	a.leaveFullscreen()
+	c.await("d did not get the keyboard", func() bool { return kb.focus == d.surface })
+	d.close()
 	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
 }
 

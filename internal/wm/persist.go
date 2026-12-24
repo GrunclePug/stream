@@ -1,7 +1,6 @@
 package wm
 
 import (
-	"cmp"
 	"os"
 	"slices"
 	"time"
@@ -30,8 +29,12 @@ type persist struct {
 	// reorder lists the outputs restored windows joined in this manage
 	// sequence; their layout and focus order is put back afterwards.
 	reorder []*Output
-	// focus is the window to focus once the saved windows are restored.
-	focus string
+	// moved is set when some of those come from another output or went back to
+	// theirs, so the floating ones may cover the window focused last.
+	moved bool
+	// focus is the window to focus once the saved windows are restored, and
+	// yielded the one that gave it up to a fullscreen window.
+	focus, yielded string
 
 	written  []byte // what the file holds, so unchanged state isn't rewritten
 	writeErr string // the last error writing it, logged once
@@ -50,7 +53,8 @@ func (wm *WM) loadState() {
 	if err != nil {
 		wm.log.Warn("ignoring saved state", "err", err)
 	}
-	p.saved, p.outputs, p.focus = saved, saved.Outputs, saved.Focused
+	p.saved, p.outputs = saved, saved.Outputs
+	p.focus, p.yielded = saved.Focused, saved.Yielded
 }
 
 // restoreOutput gives a newly named output the tags and layouts it had.
@@ -109,7 +113,7 @@ func (wm *WM) restoreWindow(w *Window) bool {
 		// goes onto the focused one's shown tags.
 		o = wm.focusedOutput()
 		w.leaveHome(sw.Output)
-		w.parkedOn = sw.Output
+		w.parkedOn, p.moved = sw.Output, true
 		if w.tags != 0 {
 			w.tags = o.tags()
 		}
@@ -169,21 +173,26 @@ func (wm *WM) awaitingNames() bool {
 // those of a monitor that is gone last, and focuses the window that had focus.
 func (wm *WM) finishRestore() {
 	p := &wm.persist
-	merged := false // a monitor got windows of one that is gone
+	moved := p.moved
 	for _, o := range p.reorder {
 		so := p.outputs[o.name]
 		if so == nil {
-			continue
+			so = new(state.Output) // a monitor that wasn't there before
 		}
 		sortBy(o.clients, so.Clients)
 		sortBy(o.focusOrder, so.FocusOrder)
-		if slices.ContainsFunc(o.clients, func(w *Window) bool { return w.parkedOn != "" }) {
-			merged = true
-			// The windows that came don't cover the one focused last.
+		for _, s := range wm.seats {
+			for _, w := range []*Window{s.yielded, s.focused} {
+				if w != nil && w.output == o {
+					o.touch(w) // it may have been focused since
+				}
+			}
+		}
+		if moved {
 			o.raiseLast()
 		}
 	}
-	p.reorder = p.reorder[:0]
+	p.reorder, p.moved = p.reorder[:0], false
 	for _, w := range wm.windows {
 		if w.output != nil {
 			w.parkedOn = ""
@@ -194,17 +203,26 @@ func (wm *WM) finishRestore() {
 		return
 	}
 	if s := wm.primarySeat(); s != nil {
-		for _, w := range wm.windows {
-			if w.id == p.focus && w.visible() {
-				if merged {
-					s.focusRaise(w) // it may be one that came
-				} else {
-					s.focus(w)
-				}
+		if w := wm.visibleWindow(p.focus); w != nil {
+			if moved {
+				s.focusRaise(w)
+			} else {
+				s.focus(w)
 			}
+			s.yielded = wm.visibleWindow(p.yielded)
 		}
 	}
-	p.focus = ""
+	p.focus, p.yielded = "", ""
+}
+
+// visibleWindow returns the window with the given identifier, if it shows.
+func (wm *WM) visibleWindow(id string) *Window {
+	for _, w := range wm.windows {
+		if id != "" && w.id == id && w.visible() {
+			return w
+		}
+	}
+	return nil
 }
 
 // sortBy orders ws by where their identifiers are in order; windows not in
@@ -270,9 +288,12 @@ func (wm *WM) saveState() {
 		st.Stack = append(st.Stack, w.id)
 	}
 	if s := wm.primarySeat(); s != nil {
-		st.Focused, st.FocusedOutput = p.focus, s.returnTo // not restored yet
-		if w := cmp.Or(s.yielded, s.focused); st.Focused == "" && w != nil {
-			st.Focused = w.id
+		st.Focused, st.Yielded, st.FocusedOutput = p.focus, p.yielded, s.returnTo // not restored yet
+		if st.Focused == "" && s.focused != nil {
+			st.Focused = s.focused.id
+			if s.yielded != nil {
+				st.Yielded = s.yielded.id
+			}
 		}
 		if st.FocusedOutput == "" && s.output != nil {
 			st.FocusedOutput = s.output.name

@@ -26,6 +26,7 @@ type State struct {
 
 	Stack         []string `json:"stack,omitempty"`          // window identifiers, the bottom one first
 	Focused       string   `json:"focused,omitempty"`        // the focused window
+	Yielded       string   `json:"yielded,omitempty"`        // had it until a fullscreen window covered it
 	FocusedOutput string   `json:"focused_output,omitempty"` // the focused output
 }
 

@@ -118,6 +118,9 @@ func (o *Output) followArea() {
 	if o.area == o.placed {
 		return
 	}
+	if o.placed.W > 0 {
+		o.wm.relaid = time.Now()
+	}
 	for _, w := range o.clients {
 		w.shiftFloat(o.placed, o.area)
 		w.keepReachable(o.usable)

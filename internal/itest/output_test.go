@@ -82,33 +82,40 @@ func (r *outputConfig) HandleZwlrOutputConfigurationV1Cancelled(ctx context.Cont
 // their places, side by side in the order HEADLESS-1, HEADLESS-2 and so on.
 func (c *client) enableOutputs(names ...string) {
 	c.t.Helper()
-	on := map[string]bool{}
+	at := map[string]int32{}
 	for _, n := range names {
-		on[n] = true
+		at[n] = int32(n[len(n)-1]-'1') * outputW
 	}
+	c.placeOutputs(at)
+}
+
+// placeOutputs turns on just the outputs named, at the given x positions.
+func (c *client) placeOutputs(at map[string]int32) {
+	c.t.Helper()
 	c.await("river listed no outputs", func() bool { return c.outputs.serial != 0 })
 	var res outputConfig
 	c.do(func() {
 		cfg := c.outputs.obj.CreateConfiguration(c.outputs.serial)
 		cfg.SetUserData(&res)
 		for _, h := range c.outputs.heads {
-			if !on[h.name] {
+			x, on := at[h.name]
+			if !on {
 				cfg.DisableHead(h.obj)
 				continue
 			}
 			head := cfg.EnableHead(h.obj)
 			head.SetCustomMode(outputW, outputH, 0)
-			head.SetPosition(int32(h.name[len(h.name)-1]-'1')*outputW, 0)
+			head.SetPosition(x, 0)
 		}
 		cfg.Apply()
 	})
 	c.await("river did not answer the output configuration", func() bool { return res.done })
 	if !res.ok {
-		c.t.Fatalf("river refused to enable just the outputs %v", names)
+		c.t.Fatalf("river refused to enable just the outputs %v", at)
 	}
 	c.await("river did not apply the output configuration", func() bool {
 		for _, h := range c.outputs.heads {
-			if h.enabled != on[h.name] {
+			if _, on := at[h.name]; h.enabled != on {
 				return false
 			}
 		}

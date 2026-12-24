@@ -55,6 +55,9 @@ type WM struct {
 
 	ipc *ipc.Server // nil when the socket couldn't be made
 
+	// relaid is when an output last went away or moved in the layout.
+	relaid time.Time
+
 	// scratchSpawned is when each scratchpad's command was last started,
 	// so calling it again while it starts doesn't start a second one.
 	scratchSpawned map[string]time.Time
@@ -465,7 +468,7 @@ func (wm *WM) manageNew(w *Window) {
 	if sp, ok := wm.freeScratchpad(w.appID); ok {
 		w.scratch, w.floating, tags = sp.Name, true, 0
 		o = wm.focusedOutput()
-		_, called = wm.scratchSpawned[sp.Name]
+		called = time.Since(wm.scratchSpawned[sp.Name]) < scratchSpawnWait
 		delete(wm.scratchSpawned, sp.Name)
 	}
 	wm.log.Debug("window", "id", w.id, "app_id", w.appID, "title", w.title, "floating", w.floating, "scratchpad", w.scratch)
@@ -490,7 +493,7 @@ func (wm *WM) manageNew(w *Window) {
 		if !w.waiting {
 			s.focus(w)
 		}
-		wm.persist.focus = "" // also if it opened while swm restarted
+		wm.persist.focus, wm.persist.yielded = "", "" // also if it opened while swm restarted
 	}
 }
 
@@ -540,6 +543,7 @@ func (wm *WM) adoptParked() {
 		} else {
 			w.leaveHome(w.parkedOn)
 			wm.focusedOutput().takeIn(w, w.parkedAt) // finishRestore puts it last
+			wm.persist.moved = true
 		}
 	}
 	wm.parked = nil
@@ -574,6 +578,7 @@ func (wm *WM) sendHome() {
 		w.shiftFloat(wm.persist.areaOf(m.name, m.area), m.area)
 		w.keepReachable(m.usable)
 		wm.persist.reorderLater(m)
+		wm.persist.moved = true
 		w.home, w.parkedOn = nil, ""
 		for _, s := range wm.seats {
 			if s.focused == w && w.visible() {
@@ -636,6 +641,7 @@ func (wm *WM) reapOutputs() {
 	})
 	for _, o := range gone {
 		wm.log.Debug("output removed", "name", o.name)
+		wm.relaid = time.Now()
 		var fallback *Output
 		if len(wm.outputs) > 0 && !wm.awaitingNames() {
 			fallback = wm.outputs[0]
@@ -654,7 +660,6 @@ func (wm *WM) reapOutputs() {
 			}
 		}
 		for _, s := range wm.seats {
-			s.adrift = s.adrift || o.area.Contains(s.px, s.py)
 			if s.output == o {
 				s.output = fallback
 				if fallback == nil {

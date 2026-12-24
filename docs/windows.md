@@ -50,7 +50,7 @@ The window that shows fullscreen has the focus on its monitor, so what you type 
 * **A new window** opens behind it, and gets the focus once you leave fullscreen or close the fullscreen window. If the new one asks to go fullscreen itself, as a game does, it shows on top.
 * **A dialog** of the fullscreen window ends fullscreen, since it needs an answer.
 * **Calling a scratchpad** ends fullscreen too.
-* **Launchers, lock screens and screenshot tools** that draw an overlay aren't windows: they show above it, and it stays fullscreen.
+* **Launchers, lock screens and screenshot tools** on the overlay layer aren't windows: they show above it, and it stays fullscreen.
 
 A program can name the monitor to go fullscreen on, as mpv does with `--fs-screen`. Its window moves to that monitor, and stays there afterwards. A window that has only just opened goes fullscreen where it is instead, since many games name the first monitor when they start; use a [rule](#rules) with `monitor` to open a program on a particular one.
 

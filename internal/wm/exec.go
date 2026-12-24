@@ -380,6 +380,9 @@ func (wm *WM) followDefaults(old config.Config) {
 			follow(&t.nmaster, old.NMaster, cfg.NMaster)
 			follow(&t.mfact, old.MFact, cfg.MFact)
 		}
+		if cfg.Layout != old.Layout {
+			o.raiseLast() // the floating layout has it on top
+		}
 	}
 	for _, so := range wm.persist.outputs {
 		if so == nil {
