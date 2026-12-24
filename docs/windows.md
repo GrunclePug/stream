@@ -4,7 +4,7 @@
 
 The focused window has the `border-focused` colour and gets the keyboard.
 
-* **Hovering** focuses: when the pointer moves onto a window, that window takes focus. A window that slides under a still pointer, because the layout changed, doesn't.
+* **Hovering** focuses: when the pointer moves onto a window, that window takes focus. A window that slides under a still pointer, because the layout changed, doesn't, and neither does a small movement over it: move off it and back on, or click it.
 * **Clicking** focuses a window and raises it if it floats.
 * **Keys** move focus too: Mod+j and Mod+k within a monitor, Mod+comma and Mod+period between monitors.
 * **Closing** a window gives focus back to the window focused before it on that monitor.
@@ -13,7 +13,7 @@ The focused window has the `border-focused` colour and gets the keyboard.
 
 stream never moves the pointer for you.
 
-Launchers and other overlays take the keyboard while they're open and give it back when they close. After you unlock the session, you can type straight away in the focused window unless an overlay still has the keyboard.
+Launchers and other overlays take the keyboard while they're open and give it back when they close. Clicking a window takes the keyboard back from an overlay that doesn't insist on it. After you unlock the session, you can type straight away in the focused window unless an overlay still has the keyboard.
 
 ## The mouse
 

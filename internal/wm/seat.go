@@ -52,8 +52,11 @@ type Seat struct {
 	interacted *Window
 	px, py     int32
 	moved      bool
-	// lastHovered is the window the pointer was over when it last moved.
+	// lastHovered is the window the pointer was last over, or nil if it moved
+	// off it since, and locked whether the session was locked, both as of the
+	// last manage sequence.
 	lastHovered *Window
+	locked      bool
 
 	removed bool
 }
@@ -152,14 +155,23 @@ func (s *Seat) focusOutput(o *Output) {
 }
 
 // manageInput turns pointer events into focus changes. As in dwm, focus
-// follows the pointer only when it moves onto another window. Motion is
-// compared with the window under the pointer, not with pointer_enter, which
-// river may report in a later manage sequence.
+// follows the pointer only when it moves onto another window, and not when one
+// ends up under it. Motion is compared with the window under the pointer, not
+// with pointer_enter, which river may report in a later manage sequence. Over no
+// window, any motion focuses the monitor: bars rely on that.
 func (s *Seat) manageInput() {
-	if w := s.interacted; w != nil && w.output != nil {
+	// Moving the pointer behind the lock screen, as to wake the monitors,
+	// means nothing to the windows, nor does what it's over after unlocking.
+	locked := s.locked || s.wm.locked
+	s.locked = s.wm.locked
+
+	if w := s.interacted; w != nil && w.output != nil && !locked {
 		s.focusRaise(w)
+		// A layer surface or an X11 menu may have the keyboard: the click
+		// takes it back, also for the window that was focused already.
+		s.resend = true
 	}
-	if s.moved {
+	if s.moved && !locked {
 		switch h := s.hovered; {
 		case h != nil && h.output != nil && h != s.lastHovered:
 			s.focus(h)
@@ -168,6 +180,8 @@ func (s *Seat) manageInput() {
 				s.focusOutput(o)
 			}
 		}
+	}
+	if s.moved || s.hovered != nil {
 		s.lastHovered = s.hovered
 	}
 	s.interacted, s.moved = nil, false

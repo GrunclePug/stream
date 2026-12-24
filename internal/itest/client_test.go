@@ -43,6 +43,8 @@ type client struct {
 	seat       proto.WlSeat
 	output     proto.WlOutput
 	lockMgr    proto.ExtSessionLockManagerV1
+	layerShell proto.ZwlrLayerShellV1
+	outputs    outputManager
 	vkbdMgr    proto.ZwpVirtualKeyboardManagerV1
 	vptrMgr    proto.ZwlrVirtualPointerManagerV1
 
@@ -158,6 +160,11 @@ func (c *client) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface 
 		c.output = proto.As[proto.WlOutput](c.registry.Bind(name, iface, 1))
 	case proto.ExtSessionLockManagerV1Name:
 		c.lockMgr = proto.As[proto.ExtSessionLockManagerV1](c.registry.Bind(name, iface, 1))
+	case proto.ZwlrLayerShellV1Name:
+		c.layerShell = proto.As[proto.ZwlrLayerShellV1](c.registry.Bind(name, iface, 4)) // the first with on-demand focus
+	case proto.ZwlrOutputManagerV1Name:
+		c.outputs.obj = proto.As[proto.ZwlrOutputManagerV1](c.registry.Bind(name, iface, 1))
+		c.outputs.obj.SetUserData(&c.outputs)
 	case proto.ZwpVirtualKeyboardManagerV1Name:
 		c.vkbdMgr = proto.As[proto.ZwpVirtualKeyboardManagerV1](c.registry.Bind(name, iface, 1))
 	case proto.ZwlrVirtualPointerManagerV1Name:
@@ -263,7 +270,8 @@ const (
 
 	modMask1 = 1 << 3 // Mod1, Alt
 
-	btnLeft = 0x110
+	btnLeft  = 0x110
+	btnRight = 0x111
 )
 
 func (c *client) now() uint32 { return uint32(time.Since(c.start).Milliseconds()) }
@@ -299,32 +307,129 @@ func (c *client) click() {
 	})
 }
 
+// altDrag drags from one point to another with Alt and button held, on an
+// output of size w×h.
+func (c *client) altDrag(button uint32, x0, y0, x1, y1, w, h int) {
+	c.t.Helper()
+	c.movePointer(x0, y0, w, h)
+	c.altPress(button)
+	c.movePointer(x1, y1, w, h)
+	c.altRelease(button)
+}
+
+// altPress presses Alt and button, and altRelease lets them go.
+func (c *client) altPress(button uint32) {
+	c.do(func() {
+		c.keyboard.Key(c.now(), keyLeftAlt, 1)
+		c.keyboard.Modifiers(modMask1, 0, 0, 0)
+		c.pointer.Button(c.now(), button, 1)
+		c.pointer.Frame()
+	})
+}
+
+func (c *client) altRelease(button uint32) {
+	c.do(func() {
+		c.pointer.Button(c.now(), button, 0)
+		c.pointer.Frame()
+		c.keyboard.Key(c.now(), keyLeftAlt, 0)
+		c.keyboard.Modifiers(0, 0, 0, 0)
+	})
+}
+
+// windowSpec is what a test window looks like and asks for.
+type windowSpec struct {
+	title  string
+	appID  string // stream-itest when empty
+	rgb    uint32
+	w, h   int32   // the size it takes when it may choose; 200x200 when 0
+	fixed  bool    // it takes no other size, so it floats
+	cell   int32   // it only takes multiples of this size, as terminals do
+	parent *window // it's a dialog of this window
+}
+
 // window is a toplevel that fills whatever size it is given with one colour.
 type window struct {
 	proto.XdgToplevelStub
+	windowSpec
 
 	c       *client
-	rgb     uint32
 	surface proto.WlSurface
 	xdgSurf proto.XdgSurface
 	top     proto.XdgToplevel
 	buffer  proto.WlBuffer
 
 	pendingW, pendingH int32
-	w, h               int32
+	curW, curH         int32
+
+	// A stalled window leaves configures unanswered, the last one in serial,
+	// until resume.
+	stalled bool
+	serial  uint32
+
+	closed bool // swm asked it to close
+	gone   bool // close destroyed it
+}
+
+func (w *window) HandleXdgToplevelClose(ctx context.Context) { w.closed = true }
+
+// close destroys the window, as a program that exits does.
+func (w *window) close() {
+	w.c.t.Helper()
+	w.c.do(func() {
+		w.gone = true
+		w.top.Destroy()
+		w.xdgSurf.Destroy()
+		w.surface.Destroy()
+	})
+}
+
+// stall makes the window stop answering configures, as a busy program does.
+func (w *window) stall() {
+	w.c.t.Helper()
+	w.c.do(func() { w.stalled = true })
+}
+
+// resume answers the last configure that came in since stall.
+func (w *window) resume() {
+	w.c.t.Helper()
+	w.c.do(func() {
+		w.stalled = false
+		if w.serial != 0 {
+			w.answer(w.serial)
+		}
+	})
 }
 
 // openWindow maps a new window filled with rgb (0xRRGGBB).
 func (c *client) openWindow(title string, rgb uint32) *window {
-	w := &window{c: c, rgb: rgb}
+	c.t.Helper()
+	return c.open(windowSpec{title: title, rgb: rgb})
+}
+
+func (c *client) open(spec windowSpec) *window {
+	c.t.Helper()
+	if spec.appID == "" {
+		spec.appID = "stream-itest"
+	}
+	if spec.w == 0 {
+		spec.w, spec.h = 200, 200
+	}
+	w := &window{c: c, windowSpec: spec}
 	c.do(func() {
 		w.surface = c.compositor.CreateSurface()
 		w.xdgSurf = c.wmBase.GetXdgSurface(w.surface)
 		w.xdgSurf.SetUserData(w)
 		w.top = w.xdgSurf.GetToplevel()
 		w.top.SetUserData(w)
-		w.top.SetTitle(title)
-		w.top.SetAppId("stream-itest")
+		w.top.SetTitle(w.title)
+		w.top.SetAppId(w.appID)
+		if w.parent != nil {
+			w.top.SetParent(w.parent.top)
+		}
+		if w.fixed {
+			w.top.SetMinSize(w.w, w.h)
+			w.top.SetMaxSize(w.w, w.h)
+		}
 		w.surface.Commit()
 	})
 	return w
@@ -335,19 +440,29 @@ func (w *window) HandleXdgToplevelConfigure(ctx context.Context, width, height i
 }
 
 func (w *window) HandleXdgSurfaceConfigure(ctx context.Context, serial uint32) {
+	w.serial = serial
+	if !w.stalled && !w.gone { // one can still arrive for a window that is gone
+		w.answer(serial)
+	}
+}
+
+func (w *window) answer(serial uint32) {
 	w.xdgSurf.AckConfigure(serial)
 	width, height := w.pendingW, w.pendingH
-	if width <= 0 || height <= 0 {
-		width, height = 200, 200
+	switch {
+	case w.fixed, width <= 0, height <= 0:
+		width, height = w.w, w.h
+	case w.cell > 0:
+		width, height = max(width/w.cell, 1)*w.cell, max(height/w.cell, 1)*w.cell
 	}
-	if width != w.w || height != w.h || !w.buffer.IsSet() {
+	if width != w.curW || height != w.curH {
 		buf, err := w.c.solidBuffer(width, height, w.rgb)
 		if err != nil {
 			w.c.fail(fmt.Errorf("buffer %dx%d: %w", width, height, err))
 			return
 		}
 		old := w.buffer
-		w.buffer, w.w, w.h = buf, width, height
+		w.buffer, w.curW, w.curH = buf, width, height
 		w.surface.Attach(buf, 0, 0)
 		w.surface.DamageBuffer(0, 0, width, height)
 		w.surface.Commit()
@@ -357,6 +472,63 @@ func (w *window) HandleXdgSurfaceConfigure(ctx context.Context, serial uint32) {
 		return
 	}
 	w.surface.Commit()
+}
+
+// layerSurface is an overlay in the middle of the screen, as a launcher has.
+type layerSurface struct {
+	proto.ZwlrLayerSurfaceV1Stub
+
+	c       *client
+	surface proto.WlSurface
+	role    proto.ZwlrLayerSurfaceV1
+	mapped  bool
+	gone    bool // close destroyed it
+}
+
+// openLayer maps a layer surface that wants the keyboard: exclusively, or on
+// demand, which lets windows take it back.
+func (c *client) openLayer(interactivity uint32) *layerSurface {
+	c.t.Helper()
+	if !c.layerShell.IsSet() {
+		c.t.Fatal("the compositor has no layer shell")
+	}
+	l := &layerSurface{c: c}
+	c.do(func() {
+		l.surface = c.compositor.CreateSurface()
+		l.role = c.layerShell.GetLayerSurface(l.surface, proto.WlOutput{}, proto.ZwlrLayerShellV1LayerTop, "stream-itest")
+		l.role.SetUserData(l)
+		l.role.SetSize(200, 100)
+		l.role.SetKeyboardInteractivity(interactivity)
+		l.surface.Commit()
+	})
+	return l
+}
+
+func (l *layerSurface) close() {
+	l.c.t.Helper()
+	l.c.do(func() {
+		l.gone = true
+		l.role.Destroy()
+		l.surface.Destroy()
+	})
+}
+
+func (l *layerSurface) HandleZwlrLayerSurfaceV1Configure(ctx context.Context, serial, width, height uint32) {
+	if l.gone {
+		return // sent before river saw it go
+	}
+	l.role.AckConfigure(serial)
+	if l.mapped {
+		return
+	}
+	l.mapped = true
+	buf, err := l.c.solidBuffer(int32(width), int32(height), blue)
+	if err != nil {
+		l.c.fail(err)
+		return
+	}
+	l.surface.Attach(buf, 0, 0)
+	l.surface.Commit()
 }
 
 // solidBuffer returns an XRGB8888 buffer of the given size filled with rgb.

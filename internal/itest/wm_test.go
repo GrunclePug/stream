@@ -12,6 +12,8 @@ import (
 const (
 	red     = 0xff0000
 	green   = 0x00ff00
+	blue    = 0x0000ff
+	black   = 0x000000 // no window
 	magenta = 0xff00ff // focused border
 	cyan    = 0x00ffff // unfocused border
 	border  = 4
