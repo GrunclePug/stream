@@ -29,6 +29,18 @@ type outputManager struct {
 	heads  []*outputHead
 }
 
+// namedOutput learns the name of a wl_output, for windows that ask for one.
+type namedOutput struct {
+	proto.WlOutputStub
+
+	c   *client
+	obj proto.WlOutput
+}
+
+func (o *namedOutput) HandleWlOutputName(ctx context.Context, name string) {
+	o.c.wlOutputs[name] = o.obj
+}
+
 type outputHead struct {
 	proto.ZwlrOutputHeadV1Stub
 

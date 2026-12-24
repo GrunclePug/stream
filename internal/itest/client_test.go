@@ -41,7 +41,8 @@ type client struct {
 	shm        proto.WlShm
 	wmBase     proto.XdgWmBase
 	seat       proto.WlSeat
-	output     proto.WlOutput
+	output     proto.WlOutput            // the last one listed
+	wlOutputs  map[string]proto.WlOutput // by name
 	lockMgr    proto.ExtSessionLockManagerV1
 	layerShell proto.ZwlrLayerShellV1
 	outputs    outputManager
@@ -66,7 +67,7 @@ func (s *session) connect() *client {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	c := &client{t: t, conn: conn, shmDir: s.runtime, start: time.Now()}
+	c := &client{t: t, conn: conn, shmDir: s.runtime, start: time.Now(), wlOutputs: map[string]proto.WlOutput{}}
 	c.display = proto.CreateDisplay(conn)
 	c.registry = c.display.GetRegistry()
 	c.registry.SetUserData(c)
@@ -157,7 +158,8 @@ func (c *client) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface 
 			c.seat = proto.As[proto.WlSeat](c.registry.Bind(name, iface, 1))
 		}
 	case proto.WlOutputName:
-		c.output = proto.As[proto.WlOutput](c.registry.Bind(name, iface, 1))
+		c.output = proto.As[proto.WlOutput](c.registry.Bind(name, iface, 4)) // the first with names
+		c.output.SetUserData(&namedOutput{c: c, obj: c.output})
 	case proto.ExtSessionLockManagerV1Name:
 		c.lockMgr = proto.As[proto.ExtSessionLockManagerV1](c.registry.Bind(name, iface, 1))
 	case proto.ZwlrLayerShellV1Name:
@@ -346,7 +348,8 @@ type windowSpec struct {
 	cell   int32   // it only takes multiples of this size, as terminals do
 	parent *window // it's a dialog of this window
 
-	fullscreen bool // it asks for fullscreen before it shows
+	fullscreen bool   // it asks for fullscreen before it shows,
+	monitor    string // naming this monitor, if any
 }
 
 // configure is a size swm asked a window to take.
@@ -390,10 +393,16 @@ func (w *window) close() {
 	})
 }
 
-// askFullscreen asks for fullscreen.
-func (w *window) askFullscreen() {
+// askFullscreen asks for fullscreen, on the monitor named or, with "", on any.
+func (w *window) askFullscreen(monitor string) {
 	w.c.t.Helper()
-	w.c.do(func() { w.top.SetFullscreen(proto.WlOutput{}) })
+	w.c.do(func() {
+		o, ok := w.c.wlOutputs[monitor]
+		if !ok && monitor != "" {
+			w.c.t.Errorf("no monitor %s", monitor)
+		}
+		w.top.SetFullscreen(o)
+	})
 }
 
 // leaveFullscreen asks to leave fullscreen.
@@ -469,7 +478,7 @@ func (c *client) open(spec windowSpec) *window {
 			w.top.SetMaxSize(w.w, w.h)
 		}
 		if w.fullscreen {
-			w.top.SetFullscreen(proto.WlOutput{})
+			w.top.SetFullscreen(c.wlOutputs[w.monitor])
 		}
 		w.surface.Commit()
 	})

@@ -70,6 +70,7 @@ type Window struct {
 	fullscreen        bool
 	fullscreenOn      *Output // where river was last asked to show it fullscreen
 	fullscreenRequest bool
+	fullscreenWish    *Output // the output the request named, if any
 	exitRequest       bool
 
 	// What swm last told river, so unchanged state isn't resent.
@@ -123,12 +124,21 @@ func (w *Window) manageRequests() {
 		return
 	}
 	if w.fullscreenRequest {
+		// A scratchpad that is put away stays away.
+		if o := w.fullscreenWish; o != nil && o != w.output && !o.removed && w.tags != 0 {
+			w.wm.sendToOutput(w, o, true)
+			for _, s := range w.wm.seats {
+				if s.focused == w {
+					s.focus(w) // the focus goes along
+				}
+			}
+		}
 		w.setFullscreen(true)
 	}
 	if w.exitRequest {
 		w.setFullscreen(false)
 	}
-	w.fullscreenRequest, w.exitRequest = false, false
+	w.fullscreenRequest, w.fullscreenWish, w.exitRequest = false, nil, false
 }
 
 // setFullscreen makes the window cover its output, or puts it back in the
@@ -329,8 +339,15 @@ func (w *Window) HandleRiverWindowV1DecorationHint(ctx context.Context, hint uin
 	w.decorationHint, w.decorationPending = hint, true
 }
 
+// HandleRiverWindowV1FullscreenRequested notes the output the program names, if
+// the window has shown already. One that is just opening opens where the user
+// is: many programs, games among them, name the first output then, whatever the
+// user chose.
 func (w *Window) HandleRiverWindowV1FullscreenRequested(ctx context.Context, output proto.RiverOutputV1) {
-	w.fullscreenRequest, w.exitRequest = true, false
+	w.fullscreenRequest, w.fullscreenWish, w.exitRequest = true, nil, false
+	if output.IsSet() && w.width > 0 {
+		w.fullscreenWish = output.UserData().(*Output)
+	}
 }
 
 func (w *Window) HandleRiverWindowV1ExitFullscreenRequested(ctx context.Context) {
