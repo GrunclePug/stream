@@ -289,18 +289,9 @@ func (wm *WM) sendToOutput(w *Window, m *Output, translate bool) {
 	from := w.output.area
 	w.output.detach(w)
 	m.attach(w)
-	if w.fullscreen {
-		w.obj.Fullscreen(m.obj)
-	}
-	if translate && w.float.W > 0 {
-		// A floating window keeps its place relative to the output, kept
-		// inside the usable area.
-		f := &w.float
-		f.X = m.area.X + f.X - from.X
-		f.Y = m.area.Y + f.Y - from.Y
-		u := m.usable
-		f.X = max(min(f.X, u.X+u.W-f.W), u.X)
-		f.Y = max(min(f.Y, u.Y+u.H-f.H), u.Y)
+	if translate {
+		w.shiftFloat(from, m.area)
+		w.keepInside(m.usable)
 	}
 }
 

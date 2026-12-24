@@ -33,7 +33,7 @@ Programs that draw their own title bar can be moved and resized by it, as usual,
 
 A window floats when:
 
-* it's a dialog, which opens centred over the window it belongs to;
+* it's a dialog, which opens centred over the window it belongs to, or on the monitor if that window isn't showing;
 * it has a fixed size, as some utilities and games do;
 * a rule says `float`;
 * you float it with Mod+Shift+space or Mod+middle click;
@@ -43,7 +43,7 @@ Floating windows stay above tiled ones, and the last one clicked or opened is on
 
 ## Fullscreen
 
-A program can ask to go fullscreen, as a video player does, and Mod+Shift+f toggles it for the focused window. A fullscreen window fills its whole monitor, above the other windows.
+A program can ask to go fullscreen, as a video player does, and Mod+Shift+f toggles it for the focused window. A fullscreen window fills its whole monitor, above the other windows. If several are fullscreen there, the one focused last shows.
 
 ## Borders and title bars
 

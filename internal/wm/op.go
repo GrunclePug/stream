@@ -37,7 +37,7 @@ type pointerOp struct {
 	output   *Output     // w's output at the start
 	x0, y0   int32       // pointer position at the start
 	dx, dy   int32       // total motion since the start
-	start    layout.Rect // w's floating geometry at the start
+	start    layout.Rect // w's geometry at the start
 	edges    uint32      // opResize: the edges that follow the pointer
 	released bool
 }
@@ -71,7 +71,7 @@ func (s *Seat) startDrag(w *Window, resize bool, edges uint32) {
 	if s.op.kind != opNone || o == nil || w.fullscreen || !w.visible() {
 		return
 	}
-	op := pointerOp{w: w, x0: s.px, y0: s.py, start: w.float}
+	op := pointerOp{w: w, x0: s.px, y0: s.py, start: w.box()}
 	switch {
 	case o.isFloating(w) && !resize:
 		op.kind = opMove
@@ -115,7 +115,7 @@ func (s *Seat) begin(op pointerOp) {
 	s.wm.log.Debug("drag", "op", op.kind.String(), "app_id", op.w.appID, "title", op.w.title)
 	if op.kind == opResize {
 		w.obj.InformResizeStart()
-		w.resizing, w.anchor, w.anchorEdges = true, op.start, op.edges
+		w.resizing, w.dragged = true, op.edges
 	}
 }
 
@@ -167,7 +167,8 @@ func (s *Seat) manageOp() {
 		if m := s.wm.outputAt(x, y); m != nil {
 			within = m.usable
 		}
-		w.float = snapTo(f, within, s.wm.cfg.BorderWidth)
+		f = snapTo(f, within, s.wm.cfg.BorderWidth)
+		w.float.X, w.float.Y = f.X, f.Y
 	case opResize:
 		w.float = resized(op.start, op.edges, op.dx, op.dy, w)
 	case opReorder:

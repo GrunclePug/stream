@@ -81,12 +81,12 @@ func (o *Output) destroy() {
 	o.obj.Destroy()
 }
 
-// attach makes w the master of this output's stack, on the shown tags, as
-// dwm does with new windows.
+// attach makes w the master of this output's stack, on the shown tags, and the
+// window to focus there next, as dwm does with new windows.
 func (o *Output) attach(w *Window) {
 	w.output, w.tags = o, o.tags()
 	o.clients = slices.Insert(o.clients, 0, w)
-	o.focusOrder = append(o.focusOrder, w)
+	o.focusOrder = slices.Insert(o.focusOrder, 0, w)
 }
 
 // attachBottom adds w at the end of the stack, for windows that move here
@@ -187,15 +187,20 @@ func (o *Output) arrange() {
 	bw := o.wm.cfg.BorderWidth
 	var tiled []*Window
 	for _, w := range o.clients {
-		wasTiled := w.tiled
-		w.tiled = false
+		if w.fullscreen && w.fullscreenOn != o {
+			// It moved here, by itself or because its output went away,
+			// which can end fullscreen on river's side.
+			w.obj.Fullscreen(o.obj)
+			w.fullscreenOn = o
+		}
 		switch {
 		case !w.visible(), w.fullscreen:
+			w.tiled = false
 		case o.isFloating(w):
-			if wasTiled {
+			if w.tiled {
 				// A tiled window that starts floating, by itself or with
 				// the floating layout, stays where it was, as in dwm.
-				w.float = w.slot.Inset(bw)
+				w.untile()
 			}
 			if w.float.W == 0 {
 				w.propose(0, 0) // let it choose; it's centered in render
@@ -267,14 +272,17 @@ func (o *Output) render() {
 	}
 	for _, w := range floating {
 		o.place(w)
-		w.node.SetPosition(w.float.X, w.float.Y)
+		b := w.box()
+		w.node.SetPosition(b.X, b.Y)
 		w.obj.SetContentClipBox(0, 0, 0, 0)
 		o.setBorder(w, bw)
 	}
 
-	// Stack bottom to top. In monocle the focused window covers the rest.
+	// Stack bottom to top. In monocle the tiled window focused last covers the
+	// rest, also while a floating one has the focus.
 	if o.params().Kind == layout.Monocle {
-		if f := o.lastFocused(); f != nil && f.tiled {
+		if i := slices.IndexFunc(o.focusOrder, func(w *Window) bool { return slices.Contains(tiled, w) }); i >= 0 {
+			f := o.focusOrder[i]
 			tiled = slices.DeleteFunc(tiled, func(w *Window) bool { return w == f })
 			tiled = append(tiled, f)
 		}
@@ -287,35 +295,42 @@ func (o *Output) render() {
 			w.node.PlaceTop()
 		}
 	}
-	for _, w := range fullscreen {
-		w.node.PlaceTop()
+	// river shows only the topmost fullscreen window: the one focused last.
+	for _, w := range slices.Backward(o.focusOrder) {
+		if slices.Contains(fullscreen, w) {
+			w.node.PlaceTop()
+		}
 	}
 }
 
 // place gives a floating window that has no position yet one: centred over
-// its parent if it has one here, otherwise centred in the usable area.
+// its parent if that shows here, otherwise centred in the usable area, and
+// inside the usable area as far as it fits, as in dwm. It also takes over the
+// size a window chose.
 func (o *Output) place(w *Window) {
 	if w.width <= 0 || w.height <= 0 {
 		return
 	}
-	if w.float.W == 0 {
+	switch {
+	case w.float.W == 0:
 		within := o.usable
-		if p := w.parent; p != nil && p.output == o {
+		if p := w.parent; p != nil && p.output == o && p.visible() && !p.fullscreen {
 			within = p.box()
 		}
 		w.float = layout.Rect{
 			X: within.X + (within.W-w.width)/2,
 			Y: within.Y + (within.H-w.height)/2,
+			W: w.width,
+			H: w.height,
 		}
+		w.keepInside(o.usable)
+		w.keepSize()
+	case w.resized:
+		w.float = w.box()
+		w.keepSize()
 	}
-	w.float.W, w.float.H = w.width, w.height
-	if w.resizing {
-		if w.anchorEdges&proto.RiverWindowV1EdgesLeft != 0 {
-			w.float.X = w.anchor.X + w.anchor.W - w.width
-		}
-		if w.anchorEdges&proto.RiverWindowV1EdgesTop != 0 {
-			w.float.Y = w.anchor.Y + w.anchor.H - w.height
-		}
+	if !w.resizing {
+		w.settle()
 	}
 }
 

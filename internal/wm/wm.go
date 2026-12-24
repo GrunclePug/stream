@@ -465,7 +465,12 @@ func (wm *WM) manageNew(w *Window) {
 	if tags != 0 {
 		w.tags = tags
 	}
-	if s := wm.primarySeat(); s != nil && (s.output == nil || o == s.output) && w.visible() {
+	if !w.visible() {
+		// river lets a program draw its window only once it has been given a
+		// size, and some do nothing until then.
+		w.propose(0, 0)
+	}
+	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
 		s.focus(w)
 	}
 }

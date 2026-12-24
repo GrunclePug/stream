@@ -29,8 +29,10 @@ type Window struct {
 
 	// width and height are the content dimensions river last reported.
 	width, height int32
-	// resized is set when they change, until a tiled arrange checks that
-	// the window took the size it was given.
+	// resized is set when they change, and cleared once that is dealt with:
+	// a tiled arrange checks that the window took the size it was given, and a
+	// floating window's size is taken over. While it's false, a window that was
+	// asked to change its size hasn't done so yet.
 	resized bool
 	// refusedW and refusedH are the size a tiled window last took on its
 	// own and was asked out of. Taking it again keeps it, so a program
@@ -42,8 +44,9 @@ type Window struct {
 	tags     uint32 // a bitmask: bit 0 is tag 1; 0 for a hidden scratchpad
 	scratch  string // the scratchpad this window is, if any
 	floating bool
-	// float is the content geometry of a floating window, or of any window
-	// in the floating layout. A zero width means not placed yet.
+	// float is the content geometry a floating window, or any window in the
+	// floating layout, should have; box is the one it has. A zero width means
+	// not placed yet.
 	float layout.Rect
 	// slot is the outer box the layout gave a tiled window this round.
 	slot   layout.Rect
@@ -53,13 +56,13 @@ type Window struct {
 	// neighbours (dwm's cfacts); 0 means the default, 1.
 	weight float64
 
-	// While a resize drags its left or top edge, render keeps the opposite
-	// edges of anchor in place, whatever size the window takes.
-	resizing    bool
-	anchor      layout.Rect
-	anchorEdges uint32
+	// resizing is set during a resize, which drags the edges in dragged. The
+	// opposite edges stay in place, whatever size the window takes.
+	resizing bool
+	dragged  uint32
 
 	fullscreen        bool
+	fullscreenOn      *Output // where river was last asked to show it fullscreen
 	fullscreenRequest bool
 	exitRequest       bool
 
@@ -121,6 +124,7 @@ func (w *Window) setFullscreen(on bool) {
 	w.fullscreen = on
 	if on {
 		w.obj.Fullscreen(w.output.obj)
+		w.fullscreenOn = w.output
 		w.obj.InformFullscreen()
 		return
 	}
@@ -162,14 +166,78 @@ func (w *Window) propose(width, height int32) {
 	w.obj.ProposeDimensions(width, height)
 	w.proposedW, w.proposedH, w.proposed = width, height, true
 	w.refusedW, w.refusedH = 0, 0
+	w.resized = false
 }
 
-// box is the window's content geometry as it is on screen.
+// keepSize lets the window have the size it took, without asking for it.
+func (w *Window) keepSize() {
+	w.proposedW, w.proposedH = w.width, w.height
+	w.resized = false
+}
+
+// box is the window's content geometry as it is on screen: a floating window
+// may not have the size it should, because it only takes some sizes or is slow
+// to change.
 func (w *Window) box() layout.Rect {
 	if w.tiled {
 		return w.slot.Inset(w.wm.cfg.BorderWidth)
 	}
-	return w.float
+	if w.width <= 0 || w.height <= 0 {
+		return w.float
+	}
+	b := layout.Rect{X: w.float.X, Y: w.float.Y, W: w.width, H: w.height}
+	if w.dragged&proto.RiverWindowV1EdgesLeft != 0 {
+		b.X += w.float.W - b.W
+	}
+	if w.dragged&proto.RiverWindowV1EdgesTop != 0 {
+		b.Y += w.float.H - b.H
+	}
+	return b
+}
+
+// settle ends what a resize kept in place: from here on, the window's top left
+// corner stays put.
+func (w *Window) settle() {
+	b := w.box()
+	w.float.X, w.float.Y = b.X, b.Y
+	w.dragged = 0
+}
+
+// untile gives a tiled window the floating geometry it has on screen.
+func (w *Window) untile() {
+	w.float, w.tiled = w.box(), false
+}
+
+// shiftFloat keeps a window's place relative to its output when that moves, or
+// the window changes outputs, between the areas from and to. A tiled window has
+// a place too, in case it floats where it goes.
+func (w *Window) shiftFloat(from, to layout.Rect) {
+	if w.tiled {
+		w.untile()
+	}
+	if w.float.W > 0 {
+		w.float.X += to.X - from.X
+		w.float.Y += to.Y - from.Y
+	}
+}
+
+// keepInside moves a floating window so that all of it, or at least its top
+// left corner, is inside area, borders included.
+func (w *Window) keepInside(area layout.Rect) {
+	area = area.Inset(w.wm.cfg.BorderWidth)
+	if w.float.W > 0 {
+		w.float.X = max(min(w.float.X, area.X+area.W-w.float.W), area.X)
+		w.float.Y = max(min(w.float.Y, area.Y+area.H-w.float.H), area.Y)
+	}
+}
+
+// keepReachable brings back a floating window that is entirely outside area,
+// as dwm does. One that is partly outside was put there.
+func (w *Window) keepReachable(area layout.Rect) {
+	f := w.float
+	if f.X >= area.X+area.W || f.X+f.W <= area.X || f.Y >= area.Y+area.H || f.Y+f.H <= area.Y {
+		w.keepInside(area)
+	}
 }
 
 // setTiledEdges tells the window which of its edges touch the tiled layout.
