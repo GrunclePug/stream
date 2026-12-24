@@ -75,6 +75,10 @@ func run(name string, args []string) error {
 	case name != "watch" && name != "wait" && name != "waybar" && !slices.Contains(command.Names(), name):
 		return usageError{fmt.Sprintf("unknown command %q", name), usage}
 	}
+	line := strings.Join(append([]string{name}, args...), " ")
+	if strings.Contains(strings.TrimSpace(line), "\n") {
+		return usageError{"a command is a single line; join lines with ; or put them in a script", usage}
+	}
 
 	path, err := ipc.SocketPath()
 	if err != nil {
@@ -90,7 +94,7 @@ func run(name string, args []string) error {
 	case "waybar":
 		return runWaybar(ctx, path, args, os.Stdout)
 	}
-	warnings, err := ipc.Send(ctx, path, strings.Join(append([]string{name}, args...), " "))
+	warnings, err := ipc.Send(ctx, path, line)
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "streamctl: warning:", w)
 	}

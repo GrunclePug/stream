@@ -18,6 +18,8 @@ streamctl mode passthrough
 streamctl reload
 ```
 
+A command is a single line. For a longer shell script, join its lines with `;` or put it in a file and `spawn` that.
+
 Commands act on the focused monitor and window, as a key press would. This makes `streamctl` the way to control stream from scripts, bars and other key daemons.
 
 ## watch
