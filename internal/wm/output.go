@@ -131,10 +131,23 @@ func (o *Output) detach(w *Window) {
 	w.output = nil
 }
 
-// touch moves w to the front of the focus history.
+// touch moves w to the front of the focus history. A fullscreen window stays
+// behind the windows it covers that were ahead of it, as those that opened
+// since are: they are next once it isn't fullscreen any more.
 func (o *Output) touch(w *Window) {
-	o.focusOrder = slices.DeleteFunc(o.focusOrder, func(c *Window) bool { return c == w })
-	o.focusOrder = slices.Insert(o.focusOrder, 0, w)
+	var ahead, rest []*Window
+	covered := w.fullscreen
+	for _, c := range o.focusOrder {
+		switch {
+		case c == w:
+			covered = false
+		case covered && c.visible() && !c.fullscreen:
+			ahead = append(ahead, c)
+		default:
+			rest = append(rest, c)
+		}
+	}
+	o.focusOrder = slices.Concat(ahead, []*Window{w}, rest)
 }
 
 // tags returns the tags shown.
@@ -192,9 +205,31 @@ func (o *Output) setNMaster(arg string) {
 	t.nmaster = min(max(n, 0), shown)
 }
 
+// covering returns the fullscreen window that shows, if any. river draws it
+// above every other window. Of several, it's the one focused last.
+func (o *Output) covering() *Window {
+	for _, w := range o.focusOrder {
+		if w.fullscreen && w.visible() {
+			return w
+		}
+	}
+	return nil
+}
+
+// uncover ends fullscreen for every window shown, so another one can be seen.
+func (o *Output) uncover() {
+	for _, w := range o.visible() {
+		w.setFullscreen(false)
+	}
+}
+
 // lastFocused is the window to focus when focus lands on this output
-// without a window being chosen: the most recently focused visible one.
+// without a window being chosen: the most recently focused visible one, but
+// never one that a fullscreen window covers.
 func (o *Output) lastFocused() *Window {
+	if w := o.covering(); w != nil {
+		return w
+	}
 	for _, w := range o.focusOrder {
 		if w.visible() {
 			return w

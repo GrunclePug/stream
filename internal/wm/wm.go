@@ -423,6 +423,10 @@ func (wm *WM) focusedOutput() *Output {
 // Matching rules can float or tile it and send it to other tags or another
 // output; it is only focused if it opens where the user is looking.
 //
+// river draws a fullscreen window above any other. A window that opens behind
+// one leaves it the focus (ensureFocus), unless it can't wait: a scratchpad that
+// was called up and a dialog of the fullscreen window itself end fullscreen.
+//
 // A window stays new, and is tried again next manage sequence, while there is
 // no output or one isn't named yet: an output gets its tags back with its name,
 // and rules and saved windows ask for outputs by name.
@@ -455,9 +459,11 @@ func (wm *WM) manageNew(w *Window) {
 	}
 	// The first window with a scratchpad's app-id is that scratchpad, and
 	// opens floating where the user is, whatever the rules say.
+	called := false
 	if sp, ok := wm.freeScratchpad(w.appID); ok {
 		w.scratch, w.floating, tags = sp.Name, true, 0
 		o = wm.focusedOutput()
+		_, called = wm.scratchSpawned[sp.Name]
 		delete(wm.scratchSpawned, sp.Name)
 	}
 	wm.raise(w) // new windows map on top, as in dwm
@@ -471,6 +477,8 @@ func (wm *WM) manageNew(w *Window) {
 		// river lets a program draw its window only once it has been given a
 		// size, and some do nothing until then.
 		w.propose(0, 0)
+	} else if f := o.covering(); f != nil && (called || w.belongsTo(f)) {
+		o.uncover()
 	}
 	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
 		s.focus(w)

@@ -9,22 +9,6 @@ import (
 	"time"
 )
 
-// Of two fullscreen windows, the focused one is on top.
-func TestFullscreenOverFullscreen(t *testing.T) {
-	s := startSession(t, config)
-	c := s.connect()
-	c.openWindow("a", red)
-	s.expect("a", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
-	s.streamctl("toggle-fullscreen")
-	s.expect("a fullscreen", colours(probe{name: "a", x: 0, y: 0.5, rgb: red}))
-
-	kb := c.watchKeyboard()
-	b := c.openWindow("b", green)
-	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
-	s.streamctl("toggle-fullscreen")
-	s.expect("b fullscreen over a", colours(probe{name: "b", x: 0, y: 0.5, rgb: green}))
-}
-
 // The window monocle shows stays when a floating window opens over it.
 func TestFloatingOverMonocle(t *testing.T) {
 	s := startSession(t, config)

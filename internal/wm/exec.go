@@ -150,8 +150,8 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 const scratchSpawnWait = 5 * time.Second
 
 // toggleScratchpad shows the scratchpad over the seat's output's shown tags,
-// focused, or hides it if it's showing there. With no window yet, it starts
-// the scratchpad's command.
+// focused, or hides it if it's showing there. A fullscreen window would cover
+// it, so that ends. With no window yet, it starts the scratchpad's command.
 func (wm *WM) toggleScratchpad(s *Seat, name string) {
 	sp, ok := wm.cfg.Scratchpad(name)
 	if !ok {
@@ -167,7 +167,7 @@ func (wm *WM) toggleScratchpad(s *Seat, name string) {
 		wm.scratchSpawned[name] = time.Now()
 		wm.spawn(sp.Command)
 	case w.output == nil: // it still waits for its monitor
-	case w.output == o && w.visible():
+	case w.output == o && w.visible() && (o.covering() == nil || o.covering() == w):
 		w.tags = 0
 		s.refocus()
 	default:
@@ -175,6 +175,9 @@ func (wm *WM) toggleScratchpad(s *Seat, name string) {
 			wm.sendToOutput(w, o, true)
 		}
 		w.tags, w.floating = o.tags(), true
+		if !w.fullscreen {
+			o.uncover()
+		}
 		s.focusRaise(w)
 	}
 }

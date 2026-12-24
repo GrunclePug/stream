@@ -9,7 +9,7 @@ The focused window has the `border-focused` colour and gets the keyboard.
 * **Keys** move focus too: Mod+j and Mod+k within a monitor, Mod+comma and Mod+period between monitors.
 * **Closing** a window gives focus back to the window focused before it on that monitor.
 * **New windows** take focus when they open where you're looking. A window that a rule sends to a hidden tag or another monitor opens there without taking focus.
-* **A fullscreen window** keeps focus: Mod+j and Mod+k don't move away from it.
+* **A fullscreen window** keeps focus: Mod+j and Mod+k don't move away from it, and a window that opens behind it gets focus once it's no longer in the way. See [Fullscreen](#fullscreen).
 
 stream never moves the pointer for you.
 
@@ -44,6 +44,13 @@ Floating windows stay above tiled ones, and the last one clicked or opened is on
 ## Fullscreen
 
 A program can ask to go fullscreen, as a video player does, and Mod+Shift+f toggles it for the focused window. A fullscreen window fills its whole monitor, above the other windows. If several are fullscreen there, the one focused last shows.
+
+The window that shows fullscreen has the focus on its monitor, so what you type never goes to a window you can't see:
+
+* **A new window** opens behind it, and gets the focus once you leave fullscreen or close the fullscreen window. If the new one asks to go fullscreen itself, as a game does, it shows on top.
+* **A dialog** of the fullscreen window ends fullscreen, since it needs an answer.
+* **Calling a scratchpad** ends fullscreen too.
+* **Launchers, lock screens and screenshot tools** that draw an overlay aren't windows: they show above it, and it stays fullscreen.
 
 ## Borders and title bars
 

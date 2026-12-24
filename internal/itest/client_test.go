@@ -345,6 +345,8 @@ type windowSpec struct {
 	fixed  bool    // it takes no other size, so it floats
 	cell   int32   // it only takes multiples of this size, as terminals do
 	parent *window // it's a dialog of this window
+
+	fullscreen bool // it asks for fullscreen before it shows
 }
 
 // configure is a size swm asked a window to take.
@@ -386,6 +388,18 @@ func (w *window) close() {
 		w.xdgSurf.Destroy()
 		w.surface.Destroy()
 	})
+}
+
+// askFullscreen asks for fullscreen.
+func (w *window) askFullscreen() {
+	w.c.t.Helper()
+	w.c.do(func() { w.top.SetFullscreen(proto.WlOutput{}) })
+}
+
+// leaveFullscreen asks to leave fullscreen.
+func (w *window) leaveFullscreen() {
+	w.c.t.Helper()
+	w.c.do(func() { w.top.UnsetFullscreen() })
 }
 
 // stall makes the window stop answering configures, as a busy program does.
@@ -454,6 +468,9 @@ func (c *client) open(spec windowSpec) *window {
 			w.top.SetMinSize(w.w, w.h)
 			w.top.SetMaxSize(w.w, w.h)
 		}
+		if w.fullscreen {
+			w.top.SetFullscreen(proto.WlOutput{})
+		}
 		w.surface.Commit()
 	})
 	return w
@@ -513,9 +530,9 @@ type layerSurface struct {
 	gone    bool // close destroyed it
 }
 
-// openLayer maps a layer surface that wants the keyboard: exclusively, or on
-// demand, which lets windows take it back.
-func (c *client) openLayer(interactivity uint32) *layerSurface {
+// openLayer maps a surface on the given layer that wants the keyboard:
+// exclusively, or on demand, which lets windows take it back.
+func (c *client) openLayer(layer, interactivity uint32) *layerSurface {
 	c.t.Helper()
 	if !c.layerShell.IsSet() {
 		c.t.Fatal("the compositor has no layer shell")
@@ -523,7 +540,7 @@ func (c *client) openLayer(interactivity uint32) *layerSurface {
 	l := &layerSurface{c: c}
 	c.do(func() {
 		l.surface = c.compositor.CreateSurface()
-		l.role = c.layerShell.GetLayerSurface(l.surface, proto.WlOutput{}, proto.ZwlrLayerShellV1LayerTop, "stream-itest")
+		l.role = c.layerShell.GetLayerSurface(l.surface, proto.WlOutput{}, layer, "stream-itest")
 		l.role.SetUserData(l)
 		l.role.SetSize(200, 100)
 		l.role.SetKeyboardInteractivity(interactivity)

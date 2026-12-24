@@ -94,6 +94,16 @@ func (w *Window) destroy() {
 	w.obj.Destroy()
 }
 
+// belongsTo reports whether w is a dialog of p, or of one of its dialogs.
+func (w *Window) belongsTo(p *Window) bool {
+	for a := w.parent; a != nil; a = a.parent {
+		if a == p {
+			return true
+		}
+	}
+	return false
+}
+
 // fixedSize reports whether the window can't be resized, which makes dwm
 // float it.
 func (w *Window) fixedSize() bool {
@@ -122,7 +132,7 @@ func (w *Window) manageRequests() {
 }
 
 // setFullscreen makes the window cover its output, or puts it back in the
-// layout.
+// layout. A window that opened behind it then takes the focus.
 func (w *Window) setFullscreen(on bool) {
 	if on == w.fullscreen {
 		return
@@ -138,6 +148,11 @@ func (w *Window) setFullscreen(on bool) {
 	w.obj.ExitFullscreen()
 	w.obj.InformNotFullscreen()
 	w.proposed = false // the next arrange must propose and position again
+	for _, s := range w.wm.seats {
+		if s.focused == w {
+			s.refocus()
+		}
+	}
 }
 
 func (w *Window) weightOr1() float64 {

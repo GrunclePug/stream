@@ -163,14 +163,16 @@ func (s *Seat) ensureOutput() {
 
 // ensureFocus keeps a window focused whenever the focused output shows any, as
 // dwm's focus(NULL) does: windows can come and go without a command or the
-// pointer choosing one, as when a monitor is unplugged.
+// pointer choosing one, as when a monitor is unplugged. While a fullscreen
+// window shows, that is the one, so what is typed never goes to a window that
+// can't be seen.
 func (s *Seat) ensureFocus() {
 	w := s.focused
 	if s.output == nil || (w != nil && w.output == nil) {
 		return // the focused window waits for its output to come back
 	}
 	last := s.output.lastFocused()
-	if w == nil || w.output != s.output || !w.visible() {
+	if w == nil || w.output != s.output || !w.visible() || s.output.covering() != nil {
 		w = last
 	}
 	if w != s.focused || w != last {

@@ -1,0 +1,191 @@
+//go:build headless
+
+package itest
+
+import (
+	"fmt"
+	"image"
+	"testing"
+
+	"github.com/grunclepug/stream/internal/itest/proto"
+)
+
+// covers checks that a fullscreen window filled with rgb covers the monitor
+// from share x0 to share x1 of the screenshot's width.
+func covers(name string, rgb uint32, x0, x1 float64) func(image.Image) error {
+	return colours(
+		probe{name: name + "'s left edge", x: x0, y: 0.5, rgb: rgb},
+		probe{name: name + "'s middle", x: (x0 + x1) / 2, y: 0.5, rgb: rgb},
+		probe{name: name + "'s right edge", x: x1, y: 0.5, dx: -1, rgb: rgb},
+	)
+}
+
+// startFullscreen starts a session with one window, a, that is fullscreen.
+func startFullscreen(t *testing.T, cfg string) (*session, *client, *keyboard, *window) {
+	t.Helper()
+	s := startSession(t, cfg)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	s.streamctl("toggle-fullscreen")
+	s.expect("a fullscreen", covers("a", red, 0, 1))
+	return s, c, kb, a
+}
+
+// A window that asks for fullscreen itself, as a game started from a fullscreen
+// launcher does, shows over another fullscreen window, with the keyboard.
+func TestFullscreenOverFullscreen(t *testing.T) {
+	for _, atOnce := range []bool{true, false} {
+		t.Run(fmt.Sprintf("at once=%v", atOnce), func(t *testing.T) {
+			s, c, kb, a := startFullscreen(t, config)
+			b := c.open(windowSpec{title: "b", rgb: green, fullscreen: atOnce})
+			if !atOnce {
+				c.await("b did not open", func() bool { return b.curW > 0 })
+				b.askFullscreen()
+			}
+			s.expect("b covers a", covers("b", green, 0, 1))
+			c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+
+			b.close()
+			s.expect("a shows again", covers("a", red, 0, 1))
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+		})
+	}
+}
+
+// A window that opens behind a fullscreen one can't be seen, so it doesn't get
+// the keyboard until the other leaves fullscreen or closes.
+func TestOpenBehindFullscreen(t *testing.T) {
+	ends := map[string]func(s *session, a *window){
+		"toggled": func(s *session, a *window) { s.streamctl("toggle-fullscreen") },
+		"left":    func(s *session, a *window) { a.leaveFullscreen() },
+		"closed":  func(s *session, a *window) { a.close() },
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			s, c, kb, a := startFullscreen(t, config)
+			b := c.openWindow("b", green)
+			s.expectState("b on the tag, a focused", func(st wmState) error {
+				if b.curW == 0 {
+					return fmt.Errorf("b is not there yet")
+				}
+				return focusedTitle(left, "a")(st)
+			})
+			s.streamctl("mode", "normal")
+			c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+			s.expect("a still covers all", covers("a", red, 0, 1))
+
+			// Using a, and looking at another tag, doesn't change what is next.
+			c.movePointer(outputW/2, outputH/2, outputW, outputH)
+			c.click()
+			s.streamctl("view", "2")
+			s.streamctl("view", "1")
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+
+			end(s, a)
+			c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+			s.expect("b is the master", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+		})
+	}
+}
+
+// A window that goes fullscreen by itself gets the keyboard along with the
+// screen, and gives it back.
+func TestFullscreenTakesKeyboard(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	b := c.openWindow("b", green)
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+
+	b.askFullscreen()
+	s.expect("b fullscreen", covers("b", green, 0, 1))
+	c.await("b did not get the keyboard along with the screen", func() bool { return kb.focus == b.surface })
+	b.leaveFullscreen()
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+}
+
+// scratchpads defines two that start nothing, so the test opens their windows.
+// Without a binding of its own, a config has to define the default ones.
+const scratchpads = `bind Mod+1 view 1
+scratchpad one one true
+scratchpad two two true
+`
+
+// Calling a scratchpad ends fullscreen, so it can be seen, whether it was open
+// already or not. One that opens without being called waits like other windows.
+func TestScratchpadEndsFullscreen(t *testing.T) {
+	s, c, kb, a := startFullscreen(t, config+scratchpads)
+	two := c.open(windowSpec{title: "two", appID: "two", rgb: green})
+	c.await("two did not open", func() bool { return two.curW > 0 })
+	s.streamctl("mode", "normal")
+	s.expect("a still covers all", covers("a", red, 0, 1))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+
+	s.streamctl("scratchpad", "one")
+	s.expect("a covers all until the scratchpad opens", covers("a", red, 0, 1))
+	one := c.open(windowSpec{title: "one", appID: "one", rgb: blue})
+	s.expect("one over a", colours(
+		probe{name: "one", x: 0.5, y: 0.5, rgb: blue},
+		probe{name: "a's border", x: 0, y: 0.5, dx: border / 2, rgb: cyan},
+	))
+	c.await("one did not get the keyboard", func() bool { return kb.focus == one.surface })
+
+	// two shows on the tag, but behind a: calling it brings it up.
+	s.streamctl("scratchpad", "one")
+	s.streamctl("scratchpad", "two")
+	s.expect("two put away", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	s.streamctl("scratchpad", "two")
+	s.expect("two over a", colours(probe{name: "two", x: 0.5, y: 0.5, rgb: green}))
+	a.askFullscreen()
+	s.expect("a covers two", covers("a", red, 0, 1))
+	s.streamctl("scratchpad", "two")
+	s.expect("two over a again", colours(probe{name: "two", x: 0.5, y: 0.5, rgb: green}))
+	c.await("two did not get the keyboard", func() bool { return kb.focus == two.surface })
+}
+
+// A dialog of the fullscreen window needs an answer, so it ends fullscreen. One
+// of another window waits.
+func TestDialogEndsFullscreen(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	other := c.openWindow("other", green)
+	c.await("other did not get the keyboard", func() bool { return kb.focus == other.surface })
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	s.streamctl("toggle-fullscreen")
+	s.expect("a fullscreen", covers("a", red, 0, 1))
+
+	d := c.open(windowSpec{title: "d", rgb: blue, w: 300, h: 200, fixed: true, parent: other})
+	c.await("d did not open", func() bool { return d.curW > 0 })
+	s.streamctl("mode", "normal")
+	s.expect("a still covers all", covers("a", red, 0, 1))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+
+	e := c.open(windowSpec{title: "e", rgb: blue, w: 300, h: 200, fixed: true, parent: a})
+	s.expect("e over a", colours(
+		probe{name: "e", x: 0.25, y: 0.5, rgb: blue},
+		probe{name: "a's border", x: 0, y: 0.5, dx: border / 2, rgb: cyan},
+	))
+	c.await("e did not get the keyboard", func() bool { return kb.focus == e.surface })
+}
+
+// An overlay, as a screenshot tool puts over the screen to select a part of it,
+// isn't a window: it shows over a fullscreen window, gets the keyboard, and
+// leaves the window fullscreen.
+func TestOverlayOverFullscreen(t *testing.T) {
+	s, c, kb, a := startFullscreen(t, config)
+	l := c.openLayer(proto.ZwlrLayerShellV1LayerOverlay, proto.ZwlrLayerSurfaceV1KeyboardInteractivityExclusive)
+	c.await("overlay did not get the keyboard", func() bool { return kb.focus == l.surface })
+	s.expect("overlay over a, still fullscreen", colours(
+		probe{name: "overlay", x: 0.5, y: 0.5, rgb: blue},
+		probe{name: "a's left edge", x: 0, y: 0.5, rgb: red},
+	))
+	l.close()
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+	s.expect("a still fullscreen", covers("a", red, 0, 1))
+}

@@ -58,7 +58,7 @@ func TestNudgeUnderLauncher(t *testing.T) {
 	s.streamctl("mode", "normal")
 	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
 
-	l := c.openLayer(proto.ZwlrLayerSurfaceV1KeyboardInteractivityExclusive)
+	l := c.openLayer(proto.ZwlrLayerShellV1LayerTop, proto.ZwlrLayerSurfaceV1KeyboardInteractivityExclusive)
 	c.await("launcher did not get the keyboard", func() bool { return kb.focus == l.surface })
 	s.expect("launcher over the pointer", colours(probe{name: "launcher", x: 0.5, y: 0.5, rgb: blue}))
 	c.movePointer(outputW/2-15, outputH/2, outputW, outputH)
@@ -81,7 +81,7 @@ func TestClickTakesKeyboardFromOverlay(t *testing.T) {
 	c.movePointer(100, 100, outputW, outputH)
 	s.streamctl("mode", "normal")
 
-	l := c.openLayer(proto.ZwlrLayerSurfaceV1KeyboardInteractivityOnDemand)
+	l := c.openLayer(proto.ZwlrLayerShellV1LayerTop, proto.ZwlrLayerSurfaceV1KeyboardInteractivityOnDemand)
 	c.await("overlay did not get the keyboard", func() bool { return kb.focus == l.surface })
 	c.click()
 	c.await("window did not get the keyboard back", func() bool { return kb.focus == w.surface })
