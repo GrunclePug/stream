@@ -183,8 +183,9 @@ func (wm *WM) finishRestore() {
 	if p.focus != "" && len(wm.outputs) > 0 && !wm.awaitingNames() {
 		if s := wm.primarySeat(); s != nil {
 			if w := wm.visibleWindow(p.focus); w != nil {
-				s.focused, s.yielded, s.output = w, wm.visibleWindow(p.yielded), w.output
+				s.focused, s.output = w, w.output
 			}
+			s.yielded = wm.visibleWindow(p.yielded) // also if the other closed or is hidden now
 		}
 		p.focus, p.yielded = "", ""
 	}
