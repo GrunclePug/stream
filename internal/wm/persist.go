@@ -158,6 +158,11 @@ func (wm *WM) finishRestore() {
 		}
 		sortBy(o.clients, so.Clients)
 		sortBy(o.focusOrder, so.FocusOrder)
+		// The windows that came from elsewhere don't cover the focused one.
+		came := slices.ContainsFunc(o.clients, func(w *Window) bool { return w.parkedOn != "" })
+		if last := o.lastFocused(); came && last != nil && o.isFloating(last) {
+			wm.raise(last)
+		}
 	}
 	p.reorder = p.reorder[:0]
 	for _, w := range wm.windows {

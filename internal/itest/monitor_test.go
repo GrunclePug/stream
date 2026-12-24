@@ -304,6 +304,35 @@ func TestSendToFloatingWindows(t *testing.T) {
 	s.expect("a on top", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
 }
 
+// The focused floating window is also on top when only its monitor comes back
+// after both were gone, as after a VT switch.
+func TestReturnKeepsFocusedOnTop(t *testing.T) {
+	for _, tt := range []struct {
+		back, gone string
+		x          float64 // the middle of back
+	}{{left, right, 0.25}, {right, left, 0.75}} {
+		t.Run(tt.back, func(t *testing.T) {
+			s, c := startTwoMonitors(t, tt.back)
+			c.open(windowSpec{title: "a", rgb: red, w: 300, h: 200, fixed: true})
+			s.expect("a", colours(probe{name: "a", x: tt.x, y: 0.5, rgb: red}))
+			s.streamctl("focus-mon", "next")
+			for _, title := range []string{"b", "c"} {
+				c.open(windowSpec{title: title, rgb: green, w: 300, h: 200, fixed: true})
+				s.expectState(title+" on the other monitor", focusedTitle(tt.gone, title))
+			}
+			s.streamctl("focus-mon", "next")
+			s.expectState("a focused", focusedTitle(tt.back, "a"))
+
+			c.enableOutputs()
+			s.expectOutputs()
+			c.enableOutputs(tt.back)
+			s.expectOutputs(tt.back)
+			s.expectState("a still focused", focusedTitle(tt.back, "a"))
+			s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+		})
+	}
+}
+
 // Switching from one monitor to another in one go, as when a laptop is docked,
 // brings the windows onto the tag the new one shows.
 func TestSwapMonitors(t *testing.T) {
