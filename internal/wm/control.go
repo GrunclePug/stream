@@ -36,6 +36,8 @@ func (wm *WM) runLine(line string) error {
 		return fmt.Errorf("%s only works on a pointer binding", c.Name)
 	case c.Name == "mode" && !wm.hasMode(c.Args[0]):
 		return fmt.Errorf("no mode named %s", c.Args[0])
+	case c.Name == "scratchpad" && !wm.hasScratchpad(c.Args[0]):
+		return fmt.Errorf("no scratchpad named %s", c.Args[0])
 	case c.Name == "reload":
 		return wm.reload()
 	case s == nil:

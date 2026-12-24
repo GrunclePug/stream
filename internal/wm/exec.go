@@ -3,6 +3,7 @@ package wm
 import (
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -70,7 +71,7 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 		t := o.lay()
 		f := parseFloat(arg)
 		if command.Relative(arg) {
-			f += t.mfact
+			f = math.Round((f+t.mfact)*1e4) / 1e4 // or steps of 0.05 miss 0.95
 		}
 		if f >= 0.05 && f <= 0.95 {
 			t.mfact = f
@@ -98,8 +99,8 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 			}
 		}
 	}
-	if w == nil {
-		return
+	if w == nil || w.output != o {
+		return // nothing is focused, or it still waits for its monitor
 	}
 
 	switch c.Name {
@@ -373,6 +374,11 @@ func (wm *WM) reload() error {
 	wm.applyInput()
 	wm.log.Info("config reloaded", "path", wm.cfgPath)
 	return nil
+}
+
+func (wm *WM) hasScratchpad(name string) bool {
+	_, ok := wm.cfg.Scratchpad(name)
+	return ok
 }
 
 func (wm *WM) hasMode(name string) bool {

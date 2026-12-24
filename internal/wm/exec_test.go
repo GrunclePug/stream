@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/grunclepug/stream/internal/command"
+	"github.com/grunclepug/stream/internal/config"
 	"github.com/grunclepug/stream/internal/layout"
 )
 
@@ -138,6 +140,53 @@ func TestSetNMaster(t *testing.T) {
 	o.setNMaster("-1")
 	if got := o.pertag[0].nmaster; got != 0 {
 		t.Errorf("nmaster = %d after -1 with one window, want 0", got)
+	}
+}
+
+// Mod+l goes up to 95%, and Mod+h down to 5%, in the default steps.
+func TestMFactSteps(t *testing.T) {
+	wm := &WM{log: slog.New(slog.DiscardHandler)}
+	o := &Output{wm: wm, tagset: [2]uint32{1, 1}}
+	o.lay().mfact = 0.55
+	s := &Seat{wm: wm, output: o}
+	for _, tt := range []struct {
+		step string
+		want float64
+	}{{"+0.05", 0.95}, {"-0.05", 0.05}} {
+		for range 30 {
+			wm.exec(s, command.Command{Name: "mfact", Args: []string{tt.step}}, nil)
+		}
+		if got := o.lay().mfact; got != tt.want {
+			t.Errorf("steps of %s end at %v, want %v", tt.step, got, tt.want)
+		}
+	}
+}
+
+func TestRunLineErrors(t *testing.T) {
+	wm := &WM{log: slog.New(slog.DiscardHandler), cfg: config.Default()}
+	for line, want := range map[string]string{
+		"mode nosuch":       "no mode named nosuch",
+		"scratchpad nosuch": "no scratchpad named nosuch",
+	} {
+		if err := wm.runLine(line); err == nil || err.Error() != want {
+			t.Errorf("runLine(%q) = %v, want %q", line, err, want)
+		}
+	}
+}
+
+// While the monitors come back from a VT switch, the focused window is on none
+// of them. Commands leave it alone.
+func TestExecParkedWindow(t *testing.T) {
+	wm := &WM{log: slog.New(slog.DiscardHandler)}
+	o := &Output{wm: wm, tagset: [2]uint32{1, 1}}
+	o.lay().kinds[0] = layout.Tile
+	w := &Window{wm: wm, tags: 1, parkedOn: "DP-1"}
+	s := &Seat{wm: wm, output: o, focused: w}
+	for _, c := range []string{"zoom", "tag"} {
+		wm.exec(s, command.Command{Name: c, Args: []string{"2"}}, nil)
+	}
+	if len(o.clients) != 0 || w.tags != 1 {
+		t.Errorf("monitor has %d windows, and the parked one is on tags %#b", len(o.clients), w.tags)
 	}
 }
 
