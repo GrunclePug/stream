@@ -480,6 +480,18 @@ func TestFollowDefaultsUnplugged(t *testing.T) {
 	}
 }
 
+// An older state file doesn't say where the monitors were: floating windows then
+// keep the place they have.
+func TestAreaOf(t *testing.T) {
+	now, saved := layout.Rect{W: 1280, H: 720}, layout.Rect{X: 1280, W: 1920, H: 1080}
+	p := persist{outputs: map[string]*state.Output{"old": {}, "new": {Area: state.Rect(saved)}}}
+	for name, want := range map[string]layout.Rect{"old": now, "new": saved, "unknown": now} {
+		if got := p.areaOf(name, now); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
 // An X11 program can open a floating window and a dialog of it at once. The
 // dialog is placed first, and belongs in the middle too.
 func TestPlaceDialogBeforeParent(t *testing.T) {

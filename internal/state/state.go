@@ -29,8 +29,9 @@ type State struct {
 	FocusedOutput string   `json:"focused_output,omitempty"` // the focused output
 }
 
-// Output is a monitor's tags and layouts.
+// Output is a monitor's place, tags and layouts.
 type Output struct {
+	Area    Rect      `json:"area"` // empty in files from before it was saved
 	Tagset  [2]uint32 `json:"tagset"`
 	Seltags int       `json:"seltags"`
 	Gap     int32     `json:"gap"`
@@ -59,7 +60,7 @@ type Window struct {
 	Scratch    string  `json:"scratchpad,omitempty"`
 }
 
-// Rect is a floating window's geometry.
+// Rect is the geometry of a floating window or a monitor.
 type Rect struct {
 	X, Y, W, H int32
 }

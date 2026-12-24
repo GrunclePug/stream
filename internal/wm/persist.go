@@ -98,7 +98,11 @@ func (wm *WM) restoreWindow(w *Window) bool {
 	}
 	wm.restack(w)
 	o, tags := wm.outputNamed(sw.Output), sw.Tags&allTags
-	if o == nil {
+	if o != nil {
+		o.attachBottom(w, tags)
+		w.shiftFloat(p.areaOf(sw.Output, o.area), o.area)
+		w.keepReachable(o.usable)
+	} else {
 		// Its monitor is gone: like a window from an unplugged monitor, it
 		// goes onto the focused one's shown tags.
 		o = wm.focusedOutput()
@@ -106,15 +110,26 @@ func (wm *WM) restoreWindow(w *Window) bool {
 			tags = o.tags()
 		}
 		w.parkedOn = sw.Output
+		o.attachBottom(w, tags)
+		w.shiftFloat(p.areaOf(sw.Output, o.area), o.area)
+		w.keepInside(o.usable)
 	}
-	o.attachBottom(w, tags)
-	w.keepReachable(o.usable)
 	p.reorderLater(o)
 	if sw.Fullscreen {
 		w.setFullscreen(true)
 	}
 	wm.log.Debug("window restored", "id", w.id, "app_id", w.appID, "output", o.name, "tags", w.tags)
 	return true
+}
+
+// areaOf returns the saved area of the output called name: where its windows'
+// floating places are from. If it isn't known, as from an older state file,
+// that's now, and the windows keep the place they have.
+func (p *persist) areaOf(name string, now layout.Rect) layout.Rect {
+	if so := p.outputs[name]; so != nil && so.Area.W > 0 {
+		return layout.Rect(so.Area)
+	}
+	return now
 }
 
 // restack puts a restored window at its saved place in the stacking order,
@@ -288,7 +303,7 @@ func (wm *WM) forgetState() {
 }
 
 func (o *Output) snapshot() *state.Output {
-	so := &state.Output{Tagset: o.tagset, Seltags: o.seltags, Gap: o.gap}
+	so := &state.Output{Area: state.Rect(o.area), Tagset: o.tagset, Seltags: o.seltags, Gap: o.gap}
 	for _, t := range o.pertag {
 		so.Tags = append(so.Tags, state.Tag{
 			Layouts: [2]string{t.kinds[0].String(), t.kinds[1].String()},

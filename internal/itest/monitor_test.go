@@ -334,7 +334,7 @@ func TestReturnKeepsFocusedOnTop(t *testing.T) {
 }
 
 // The same goes for a focused window whose own monitor is the one missing after
-// swm restarts.
+// swm restarts. It keeps its place, relative to the monitor.
 func TestRestartKeepsFocusedOnTop(t *testing.T) {
 	s, c := startTwoMonitors(t, left)
 	c.open(windowSpec{title: "a", rgb: red, w: 1272, h: 712, fixed: true})
@@ -350,7 +350,11 @@ func TestRestartKeepsFocusedOnTop(t *testing.T) {
 	c.enableOutputs(left)
 	s.expectOutputs(left)
 	s.expectState("b focused", focusedTitle(left, "b"))
-	s.expect("b on top", colours(probe{name: "b", x: 0.9, y: 0.5, rgb: green}))
+	s.expect("b on top, in the middle", colours(
+		probe{name: "b", x: 0.5, y: 0.5, rgb: green},
+		probe{name: "a left of it", x: 0.35, y: 0.5, rgb: red},
+		probe{name: "a right of it", x: 0.65, y: 0.5, rgb: red},
+	))
 }
 
 // Switching from one monitor to another in one go, as when a laptop is docked,
