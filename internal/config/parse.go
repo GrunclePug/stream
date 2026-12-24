@@ -61,7 +61,7 @@ func parse(path string) (*parser, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	p := &parser{cfg: Default(), bindAt: map[string][]*Error{}}
+	p := &parser{path: path, cfg: Default(), bindAt: map[string][]*Error{}}
 	p.file(path, "", 0, 0)
 	if len(p.errs) == 0 {
 		p.finish()
@@ -73,6 +73,7 @@ func parse(path string) (*parser, error) {
 }
 
 type parser struct {
+	path string // the config file, without the ones it includes
 	cfg  Config
 	errs []error
 
@@ -464,6 +465,7 @@ func (p *parser) finish() {
 				p.errs = append(p.errs, fmt.Errorf("the default binding %s runs scratchpad %s, which this config no longer defines; define it or add bind lines", b.Keys(), b.Command.Args[0]))
 			}
 		}
+		p.duplicates()
 		return
 	}
 	for _, u := range p.scratchUses {
@@ -501,28 +503,30 @@ func (p *parser) finish() {
 }
 
 // duplicates warns about keys bound more than once in a mode, unless the
-// later bindings say -also. Both commands run, so it may be meant.
+// later bindings say -also. Both commands run, so it may be meant. The default
+// bindings can clash too, when mod is changed.
 func (p *parser) duplicates() {
 	for _, m := range p.cfg.Modes {
-		at := p.bindAt[m.Name]
 		for i, b := range m.Bindings {
-			if b.Also {
+			j := slices.IndexFunc(m.Bindings[:i], func(earlier Binding) bool { return SameKey(earlier, b, p.cfg.Mod) })
+			if j < 0 || b.Also {
 				continue
 			}
-			for j, earlier := range m.Bindings[:i] {
-				if !SameKey(earlier, b, p.cfg.Mod) {
-					continue
-				}
-				first := at[j]
-				where := fmt.Sprintf("line %d", first.Line)
-				if first.File != at[i].File {
-					where = fmt.Sprintf("%s:%d", first.File, first.Line)
-				}
-				p.cfg.Warnings = append(p.cfg.Warnings, &Error{at[i].File, at[i].Line, fmt.Sprintf(
-					"bind %s: the key also runs %s (%s); both run, in order. Add -also to this binding if that's meant",
-					b.Keys(), earlier.Command, where)})
-				break
+			earlier := m.Bindings[j].Command
+			if !p.bindings {
+				p.cfg.Warnings = append(p.cfg.Warnings, &Error{File: p.path, Msg: fmt.Sprintf(
+					"the default binding %s runs %s, but the key also runs %s with this mod; both run. Add bind lines to change that",
+					b.Keys(), b.Command, earlier)})
+				continue
 			}
+			first, at := p.bindAt[m.Name][j], p.bindAt[m.Name][i]
+			where := fmt.Sprintf("line %d", first.Line)
+			if first.File != at.File {
+				where = fmt.Sprintf("%s:%d", first.File, first.Line)
+			}
+			p.cfg.Warnings = append(p.cfg.Warnings, &Error{at.File, at.Line, fmt.Sprintf(
+				"bind %s: the key also runs %s (%s); both run, in order. Add -also to this binding if that's meant",
+				b.Keys(), earlier, where)})
 		}
 	}
 }

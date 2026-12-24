@@ -58,7 +58,7 @@ bind Mod+r reload
 bind -also Mod+r spawn notify-send "config reloaded"
 ```
 
-`Mod` and the modifier it stands for are the same key: with `mod alt`, `Mod+q` and `Alt+q` are one key. Because a key bound twice is often a mistake, `swm` warns about it unless the later bindings say `-also`.
+`Mod` and the modifier it stands for are the same key: with `mod alt`, `Mod+q` and `Alt+q` are one key. Because a key bound twice is often a mistake, `swm` warns about it unless the later bindings say `-also`. The defaults can clash as well: `mod super` on its own puts Mod+Return and Super+Return on one key, and `swm` says so.
 
 ### Modes
 

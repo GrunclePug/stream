@@ -121,6 +121,7 @@ repeat-rate 30
 	want.Mod = Super
 	want.RepeatDelay = 660
 	want.RepeatRate = 30
+	got.Warnings = nil // mod super gives one: see TestDuplicateKeys
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
@@ -271,6 +272,8 @@ func TestDuplicateKeys(t *testing.T) {
 		{"bind Mod+x close\nbind Super+x zoom\n", nil}, // Mod is Alt
 		{"bind Mod+x close\nbind Mod+x zoom\nbind -also Mod+x reload\n", []string{"config:2:"}},
 		{"bind Mod+x close\nmode a {\n\tbind Mod+x mode normal\n}\nbind Mod+y mode a\n", nil}, // other modes
+		{"gap 3\n", nil},
+		{"mod super\n", []string{"config: the default binding Mod+Return runs zoom, but the key also runs scratchpad term"}},
 	}
 	for _, tt := range tests {
 		path := write(t, t.TempDir(), "config", tt.config)
