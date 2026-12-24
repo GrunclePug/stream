@@ -39,8 +39,11 @@ type Window struct {
 	// that insists isn't asked forever.
 	refusedW, refusedH int32
 
-	output   *Output
-	parkedOn string // the output it waits for, when its output went away
+	output *Output
+	// While its output is away, with no other to move to, a window waits for
+	// the output called parkedOn, which was at parkedAt.
+	parkedOn string
+	parkedAt layout.Rect
 	tags     uint32 // a bitmask: bit 0 is tag 1; 0 for a hidden scratchpad
 	scratch  string // the scratchpad this window is, if any
 	floating bool

@@ -24,8 +24,9 @@ type State struct {
 	Outputs map[string]*Output `json:"outputs"` // by output name
 	Windows map[string]*Window `json:"windows"` // by river window identifier
 
-	Focused       string `json:"focused,omitempty"`        // the focused window
-	FocusedOutput string `json:"focused_output,omitempty"` // the focused output
+	Stack         []string `json:"stack,omitempty"`          // window identifiers, the bottom one first
+	Focused       string   `json:"focused,omitempty"`        // the focused window
+	FocusedOutput string   `json:"focused_output,omitempty"` // the focused output
 }
 
 // Output is a monitor's tags and layouts.

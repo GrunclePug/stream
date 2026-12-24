@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/bits"
 	"slices"
+	"time"
 
 	"github.com/grunclepug/stream/internal/command"
 	"github.com/grunclepug/stream/internal/layout"
@@ -23,7 +24,15 @@ type Output struct {
 	wlOutput proto.WlOutput
 
 	name string
+	// added is when river announced the output. nameTimer asks for a manage
+	// sequence once waiting for its name has taken too long.
+	added     time.Time
+	nameTimer *time.Timer
+
 	area layout.Rect // the whole output
+	// placed is the area the output's floating windows are placed in. It
+	// follows area at the next manage sequence.
+	placed layout.Rect
 	// usable is the area left after layer surfaces' exclusive zones, such
 	// as a bar's. Until river reports it, it's the whole output.
 	usable    layout.Rect
@@ -59,7 +68,8 @@ type tagLayout struct {
 const allTags = 1<<command.NumTags - 1
 
 func newOutput(wm *WM, obj proto.RiverOutputV1) *Output {
-	o := &Output{wm: wm, obj: obj, tagset: [2]uint32{1, 1}, gap: wm.cfg.Gap}
+	o := &Output{wm: wm, obj: obj, added: time.Now(), tagset: [2]uint32{1, 1}, gap: wm.cfg.Gap}
+	o.nameTimer = time.AfterFunc(nameWait, wm.poke)
 	for i := range o.pertag {
 		o.pertag[i] = tagLayout{
 			kinds:   [2]layout.Kind{wm.cfg.Layout, wm.cfg.Layout},
@@ -74,6 +84,7 @@ func newOutput(wm *WM, obj proto.RiverOutputV1) *Output {
 }
 
 func (o *Output) destroy() {
+	o.nameTimer.Stop()
 	o.layer.Destroy()
 	if o.wlOutput.IsSet() {
 		o.wlOutput.Release()
@@ -89,12 +100,25 @@ func (o *Output) attach(w *Window) {
 	o.focusOrder = slices.Insert(o.focusOrder, 0, w)
 }
 
-// attachBottom adds w at the end of the stack, for windows that move here
-// from an output that went away.
-func (o *Output) attachBottom(w *Window) {
-	w.output, w.tags = o, o.tags()
+// attachBottom adds w at the end of the stack, on the given tags, for windows
+// that come back or move here from an output that went away.
+func (o *Output) attachBottom(w *Window, tags uint32) {
+	w.output, w.tags = o, tags
 	o.clients = append(o.clients, w)
 	o.focusOrder = append(o.focusOrder, w)
+}
+
+// followArea moves the floating windows along when the output itself moved in
+// the layout, as when a monitor to its left was unplugged, or shrank.
+func (o *Output) followArea() {
+	if o.area == o.placed {
+		return
+	}
+	for _, w := range o.clients {
+		w.shiftFloat(o.placed, o.area)
+		w.keepReachable(o.usable)
+	}
+	o.placed = o.area
 }
 
 func (o *Output) detach(w *Window) {
@@ -374,6 +398,7 @@ func (o *Output) HandleRiverOutputV1WlOutput(ctx context.Context, name uint32) {
 
 func (o *Output) HandleWlOutputName(ctx context.Context, name string) {
 	o.name = name
+	o.nameTimer.Stop()
 	o.restoreOutput()
 	// Windows waiting for this output's name are placed in the next manage
 	// sequence.

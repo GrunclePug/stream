@@ -31,7 +31,10 @@ When `swm` exits, river keeps every window open, and the next window manager to 
 To put each window back where it was, `swm` saves its state whenever it changes:
 
 * for each window: its monitor, tags, floating size and place, height in its column, and whether it's fullscreen or a scratchpad;
-* for each monitor: its shown tags, each tag's layout, master size and master count, its gap, and the order of its windows.
+* for each monitor: its shown tags, each tag's layout, master size and master count, its gap, and the order of its windows;
+* which window and monitor have the focus, and how floating windows stack.
+
+A window that opens while `swm` is away is treated as a new one once it's back.
 
 Windows are matched by an identifier river gives each one, and monitors by their output name. The file is `$XDG_RUNTIME_DIR/stream-<display>.state.json`; it lives only as long as the login, and the `quit` command removes it.
 

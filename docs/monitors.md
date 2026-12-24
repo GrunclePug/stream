@@ -26,7 +26,7 @@ rule -app-id firefox monitor DP-1
 
 ## Unplugging and plugging in
 
-When a monitor is unplugged, its windows move to another monitor, onto that monitor's shown tags, so none are lost or hidden.
+When a monitor is unplugged, its windows move to another monitor, onto that monitor's shown tags, so none are lost or hidden. Floating windows keep their place relative to the monitor, and a scratchpad that's put away stays put away.
 
 stream remembers each monitor by its output name. When one is plugged back in, it gets back its tags, the layout of each tag and its gap. Windows that moved away stay where they are; send them back with Mod+Shift+comma or Mod+Shift+period.
 

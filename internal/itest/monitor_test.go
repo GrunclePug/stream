@@ -1,0 +1,288 @@
+//go:build headless
+
+package itest
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// startTwoMonitors starts a session with two monitors side by side, left and
+// right, and focuses the one named.
+func startTwoMonitors(t *testing.T, focused string) (*session, *client) {
+	t.Helper()
+	s := startSessionOn(t, config, 2)
+	c := s.connect()
+	c.enableOutputs(left, right)
+	s.pointAt(c, focused)
+	return s, c
+}
+
+// pointAt moves the pointer onto an empty part of one of two monitors, which
+// focuses it.
+func (s *session) pointAt(c *client, name string) {
+	s.t.Helper()
+	x := outputW / 2
+	if name == right {
+		x += outputW
+	}
+	c.movePointer(x, outputH-10, 2*outputW, outputH)
+	s.streamctl("mode", "normal") // motion over nothing starts no manage sequence
+	s.expectFocusedOutput(name)
+}
+
+func (s *session) expectFocusedOutput(name string) {
+	s.t.Helper()
+	s.expectState("focus on "+name, func(st wmState) error {
+		for _, o := range st.Outputs {
+			if o.Focused != (o.Name == name) {
+				return fmt.Errorf("%s: focused is %v", o.Name, o.Focused)
+			}
+		}
+		return nil
+	})
+}
+
+// expectOutputs waits until swm has exactly the outputs named.
+func (s *session) expectOutputs(names ...string) {
+	s.t.Helper()
+	s.expectState("outputs", func(st wmState) error {
+		var got []string
+		for _, o := range st.Outputs {
+			got = append(got, o.Name)
+		}
+		if !slices.Equal(got, names) {
+			return fmt.Errorf("outputs %v, want %v", got, names)
+		}
+		return nil
+	})
+}
+
+// A floating window on a monitor that is unplugged comes along to the other
+// monitor instead of staying where the monitor was, on no screen.
+func TestUnplugFloatingWindow(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	c.open(windowSpec{title: "float", rgb: red, w: 300, h: 200, fixed: true})
+	s.expect("window centred on the right monitor", colours(probe{name: "float", x: 0.75, y: 0.5, rgb: red}))
+
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	s.expect("window centred on the left monitor", colours(probe{name: "float", x: 0.5, y: 0.5, rgb: red}))
+}
+
+// Monitors can move in the layout, as when the one to their left is unplugged.
+// Their floating windows move along.
+func TestMonitorMovesWithFloatingWindow(t *testing.T) {
+	// Left to itself, river puts HEADLESS-1 to the right of HEADLESS-2.
+	s := startSessionOn(t, config, 2)
+	c := s.connect()
+	s.expectOutputs(right, left)
+	if !strings.Contains(s.state(), `"name":"HEADLESS-1","focused":true`) {
+		s.streamctl("focus-mon", "next")
+	}
+	s.expectFocusedOutput(left)
+	c.open(windowSpec{title: "float", rgb: red, w: 300, h: 200, fixed: true})
+	s.expect("window on the monitor's place at first", colours(probe{name: "float", x: 0.75, y: 0.5, rgb: red}))
+
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.expect("window on the monitor's new place", colours(probe{name: "float", x: 0.25, y: 0.5, rgb: red}))
+}
+
+// A fullscreen window on a monitor that is unplugged covers the other one.
+func TestUnplugFullscreenWindow(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	c.openWindow("full", red)
+	s.expect("window on the right monitor", colours(probe{name: "full", x: 0.75, y: 0.5, rgb: red}))
+	s.streamctl("toggle-fullscreen")
+	s.expect("window fullscreen", colours(probe{name: "full", x: 0.75, y: 0, rgb: red}))
+
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	s.expect("window fullscreen on the left monitor", colours(
+		probe{name: "corner", x: 0, y: 0, rgb: red},
+		probe{name: "middle", x: 0.5, y: 0.5, rgb: red},
+	))
+}
+
+// Unplugging the focused monitor while it's empty gives the keyboard to a
+// window on the other one.
+func TestUnplugEmptyFocusedMonitor(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	kb := c.watchKeyboard()
+	w := c.openWindow("a", red)
+	c.await("window did not get the keyboard", func() bool { return kb.focus == w.surface })
+	s.streamctl("focus-mon", "next")
+	c.await("window kept the keyboard", func() bool { return !kb.focus.IsSet() })
+
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	c.await("nothing has the keyboard after unplugging", func() bool { return kb.focus == w.surface })
+}
+
+// A monitor that comes back doesn't take the focus, whatever was focused when
+// swm last started.
+func TestReplugKeepsFocus(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	s.stopSwm()
+	s.startSwm()
+	s.expectFocusedOutput(right)
+
+	s.pointAt(c, left)
+	kb := c.watchKeyboard()
+	w := c.openWindow("a", red)
+	c.await("window did not get the keyboard", func() bool { return kb.focus == w.surface })
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.expectFocusedOutput(left)
+}
+
+// Every monitor goes away and comes back on a VT switch. The focused window,
+// and with it the one monocle shows, stays the same, on its own monitor.
+func TestMonitorsComeBack(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	s.expect("a on the right monitor", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
+	c.openWindow("b", green)
+	s.expect("b next to it", colours(probe{name: "b", x: 0.6, y: 0.5, rgb: green}))
+	s.streamctl("focus", "next")
+	s.streamctl("layout", "monocle")
+	s.expect("a covers b", colours(probe{name: "a", x: 0.6, y: 0.5, rgb: red}))
+
+	c.enableOutputs()
+	s.expectOutputs()
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.expectFocusedOutput(right)
+	s.expect("a still covers b", colours(probe{name: "a", x: 0.6, y: 0.5, rgb: red}))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+
+	// A command must not find the window on one monitor and the focus on the
+	// other: zoom put it on both, and swm crashed once it closed.
+	s.streamctl("zoom")
+	a.close()
+	s.expect("b shows once a is closed", colours(probe{name: "b", x: 0.6, y: 0.5, rgb: green}))
+	s.streamctl("view", "2")
+	s.expectState("swm still runs", shownTags(right, 2))
+}
+
+// A window sent to a monitor that shows one window at a time is the one shown
+// there, and the one focused when the focus follows it.
+func TestSendToMonocle(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	c.openWindow("a", red)
+	s.streamctl("layout", "monocle")
+	s.expect("a on the right monitor", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
+	s.pointAt(c, left)
+	c.openWindow("b", green)
+	s.expect("b on the left monitor", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+
+	s.streamctl("tag-mon", "next")
+	s.expect("b covers a", colours(probe{name: "b", x: 0.75, y: 0.5, rgb: green}))
+	s.streamctl("focus-mon", "next")
+	s.expectState("b focused", func(st wmState) error {
+		if got := st.output(right).Title; got != "b" {
+			return fmt.Errorf("%q is focused", got)
+		}
+		return nil
+	})
+}
+
+// A tiled window sent to a monitor with the floating layout shows there, not
+// where it was tiled.
+func TestSendToFloatingLayout(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	s.streamctl("layout", "floating")
+	s.pointAt(c, left)
+	c.openWindow("a", red)
+	s.expect("a on the left monitor", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+
+	s.streamctl("tag-mon", "next")
+	s.expect("a on the right monitor", colours(
+		probe{name: "left monitor", x: 0.25, y: 0.5, rgb: black},
+		probe{name: "a", x: 0.75, y: 0.5, rgb: red},
+	))
+}
+
+// A scratchpad that is put away stays away when its monitor is unplugged, and
+// can be called up on the other one.
+func TestUnplugHiddenScratchpad(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	c.open(windowSpec{title: "scratch", appID: "foot-scratch", rgb: red})
+	s.expect("scratchpad on the right monitor", colours(probe{name: "scratch", x: 0.75, y: 0.5, rgb: red}))
+	s.streamctl("scratchpad", "term")
+	s.expect("scratchpad put away", colours(probe{name: "scratch", x: 0.75, y: 0.5, rgb: black}))
+
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	s.expectState("scratchpad still away", occupied(left))
+	s.streamctl("scratchpad", "term")
+	s.expect("scratchpad on the left monitor", colours(probe{name: "scratch", x: 0.5, y: 0.5, rgb: red}))
+}
+
+// A window that opens while no monitor is there shows, with the keyboard, once
+// one is.
+func TestOpenWithoutMonitor(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	s.streamctl("view", "3")
+	c.enableOutputs()
+	s.expectOutputs()
+	w := c.openWindow("a", red)
+
+	c.enableOutputs(left)
+	s.expect("window shows", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	c.await("window did not get the keyboard", func() bool { return kb.focus == w.surface })
+	s.expectState("window on the shown tag", occupied(left, 3))
+}
+
+// A key that sends a window to the other monitor while the mouse drags it ends
+// the drag: the window goes there and stays.
+func TestSendWhileDragging(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	c.open(windowSpec{title: "float", rgb: red, w: 300, h: 200})
+	s.streamctl("toggle-float")
+	s.expect("window on the left monitor", colours(probe{name: "float", x: 0.25, y: 0.5, rgb: red}))
+
+	c.movePointer(outputW/2, outputH/2, 2*outputW, outputH)
+	c.altPress(btnLeft)
+	s.streamctl("tag-mon", "next")
+	s.expect("window on the right monitor", colours(probe{name: "float", x: 0.75, y: 0.5, rgb: red}))
+	c.altRelease(btnLeft)
+	s.streamctl("mode", "normal") // the release has been handled once this is answered
+	s.expect("window still there", colours(probe{name: "float", x: 0.75, y: 0.5, rgb: red}))
+}
+
+// The focused floating window is on top after a monitor is unplugged, whether
+// it was on that monitor or not.
+func TestUnplugKeepsFocusedOnTop(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	c.open(windowSpec{title: "a", rgb: red, w: 300, h: 200, fixed: true})
+	s.expect("a on the left monitor", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+	s.streamctl("focus-mon", "next")
+	c.open(windowSpec{title: "b", rgb: green, w: 300, h: 200, fixed: true})
+	s.expect("b on the right monitor", colours(probe{name: "b", x: 0.75, y: 0.5, rgb: green}))
+
+	c.enableOutputs(right)
+	s.expectOutputs(right)
+	s.expectState("b focused", focusedTitle(right, "b"))
+	s.expect("b on top", colours(probe{name: "b", x: 0.5, y: 0.5, rgb: green}))
+
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.streamctl("focus-mon", "next") // to the empty left one, so b goes there
+	s.streamctl("focus-mon", "next")
+	s.streamctl("tag-mon", "next")
+	s.expect("b on the left monitor", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+	s.expectState("a focused on the right", focusedTitle(right, "a"))
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	s.expectState("a still focused", focusedTitle(left, "a"))
+	s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+}

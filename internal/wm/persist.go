@@ -9,9 +9,10 @@ import (
 	"github.com/grunclepug/stream/internal/state"
 )
 
-// restoreWait bounds how long restored windows wait for every output to
-// report its name, so they can go back to the right one.
-const restoreWait = 2 * time.Second
+// nameWait bounds how long windows wait for an output to report its name. It
+// normally takes one round trip, but an output that can't be turned on has
+// none.
+const nameWait = 2 * time.Second
 
 // persist holds what swm saves across restarts.
 type persist struct {
@@ -19,8 +20,7 @@ type persist struct {
 
 	// saved is the state the previous swm left: windows and outputs are
 	// restored from it as they appear.
-	saved   *state.State
-	started time.Time
+	saved *state.State
 
 	// outputs remembers every output seen, by name, including unplugged
 	// ones, so a monitor that comes back gets its tags and layouts back.
@@ -29,7 +29,7 @@ type persist struct {
 	// reorder lists the outputs restored windows joined in this manage
 	// sequence; their layout and focus order is put back afterwards.
 	reorder []*Output
-	// focus is the window to focus once it is restored.
+	// focus is the window to focus once the saved windows are restored.
 	focus string
 
 	written  []byte // what the file holds, so unchanged state isn't rewritten
@@ -38,7 +38,7 @@ type persist struct {
 
 func (wm *WM) loadState() {
 	p := &wm.persist
-	p.saved, p.outputs, p.started = state.New(), map[string]*state.Output{}, time.Now()
+	p.saved, p.outputs = state.New(), map[string]*state.Output{}
 	path, err := state.Path()
 	if err != nil {
 		wm.log.Warn("state won't survive a restart: " + err.Error())
@@ -79,24 +79,15 @@ func (o *Output) restoreOutput() {
 			pt.mfact = t.MFact
 		}
 	}
-	if o.wm.persist.saved.FocusedOutput == o.name {
-		if s := o.wm.primarySeat(); s != nil {
-			s.output = o
-		}
-	}
 }
 
-// restoreWindow puts a window the previous swm managed back where it was.
-// wait means it can't yet: its output hasn't been named.
-func (wm *WM) restoreWindow(w *Window) (restored, wait bool) {
+// restoreWindow puts a window the previous swm managed back where it was, and
+// reports whether it was one.
+func (wm *WM) restoreWindow(w *Window) bool {
 	p := &wm.persist
 	sw := p.saved.Windows[w.id]
 	if w.id == "" || sw == nil {
-		return false, false
-	}
-	o := wm.outputNamed(sw.Output)
-	if o == nil && wm.unnamedOutputs() && time.Since(p.started) < restoreWait {
-		return false, true
+		return false
 	}
 	delete(p.saved.Windows, w.id)
 
@@ -105,37 +96,54 @@ func (wm *WM) restoreWindow(w *Window) (restored, wait bool) {
 	if _, ok := wm.cfg.Scratchpad(sw.Scratch); ok && wm.scratchWindow(sw.Scratch) == nil {
 		w.scratch = sw.Scratch
 	}
-	wm.raise(w)
+	wm.restack(w)
+	o, tags := wm.outputNamed(sw.Output), sw.Tags&allTags
+	putAway := w.scratch != "" && tags == 0
 	if o == nil {
 		// Its monitor is gone: like a window from an unplugged monitor, it
 		// goes onto the focused one's shown tags.
-		if o = wm.focusedOutput(); o == nil {
-			return true, false
-		}
-		o.attachBottom(w)
-	} else {
-		o.attachBottom(w)
-		if sw.Tags&allTags != 0 || w.scratch != "" {
-			w.tags = sw.Tags & allTags
-		}
+		o, tags = wm.focusedOutput(), 0
 	}
-	if !slices.Contains(p.reorder, o) {
-		p.reorder = append(p.reorder, o)
+	if tags == 0 && !putAway {
+		tags = o.tags()
 	}
+	o.attachBottom(w, tags)
+	w.keepReachable(o.usable)
+	p.reorderLater(o)
 	if sw.Fullscreen {
 		w.setFullscreen(true)
 	}
 	wm.log.Debug("window restored", "id", w.id, "app_id", w.appID, "output", o.name, "tags", w.tags)
-	return true, false
+	return true
 }
 
-func (wm *WM) unnamedOutputs() bool {
-	for _, o := range wm.outputs {
-		if o.name == "" {
-			return true
-		}
+// restack puts a restored window at its saved place in the stacking order,
+// below the windows that are new to swm.
+func (wm *WM) restack(w *Window) {
+	stack := wm.persist.saved.Stack
+	at := slices.Index(stack, w.id)
+	i := slices.IndexFunc(wm.raised, func(r *Window) bool {
+		j := slices.Index(stack, r.id)
+		return j < 0 || j > at
+	})
+	if at < 0 || i < 0 {
+		i = len(wm.raised)
 	}
-	return false
+	wm.raised = slices.Insert(wm.raised, i, w)
+}
+
+// reorderLater has finishRestore put o's windows back in their saved order.
+func (p *persist) reorderLater(o *Output) {
+	if !slices.Contains(p.reorder, o) {
+		p.reorder = append(p.reorder, o)
+	}
+}
+
+// awaitingNames reports whether an output has yet to report its name.
+func (wm *WM) awaitingNames() bool {
+	return slices.ContainsFunc(wm.outputs, func(o *Output) bool {
+		return o.name == "" && time.Since(o.added) < nameWait
+	})
 }
 
 // finishRestore puts the layout and focus order of outputs that got
@@ -153,19 +161,17 @@ func (wm *WM) finishRestore() {
 	}
 	p.reorder = p.reorder[:0]
 
-	if p.focus == "" {
+	if p.focus == "" || len(wm.outputs) == 0 || wm.awaitingNames() {
 		return
 	}
-	s := wm.primarySeat()
-	for _, w := range wm.windows {
-		if w.id != p.focus || w.output == nil {
-			continue
+	if s := wm.primarySeat(); s != nil {
+		for _, w := range wm.windows {
+			if w.id == p.focus && w.visible() {
+				s.focus(w)
+			}
 		}
-		if s != nil && w.visible() {
-			s.focus(w)
-		}
-		p.focus = ""
 	}
+	p.focus = ""
 }
 
 // sortBy orders ws by where their identifiers are in order; windows not in
@@ -184,9 +190,11 @@ func (wm *WM) saveState() {
 	}
 	st := state.New()
 	st.Outputs = p.outputs
-	for _, o := range wm.outputs {
-		if o.name != "" {
-			st.Outputs[o.name] = o.snapshot()
+	if !wm.awaitingNames() { // until then, windows may be missing from them
+		for _, o := range wm.outputs {
+			if o.name != "" {
+				st.Outputs[o.name] = o.snapshot()
+			}
 		}
 	}
 	for _, w := range wm.windows {
@@ -214,11 +222,20 @@ func (wm *WM) saveState() {
 			Scratch:    w.scratch,
 		}
 	}
+	for _, id := range p.saved.Stack {
+		if p.saved.Windows[id] != nil {
+			st.Stack = append(st.Stack, id) // still waiting to be restored
+		}
+	}
+	for _, w := range wm.raised {
+		st.Stack = append(st.Stack, w.id)
+	}
 	if s := wm.primarySeat(); s != nil {
-		if s.focused != nil {
+		st.Focused, st.FocusedOutput = p.focus, s.returnTo // not restored yet
+		if st.Focused == "" && s.focused != nil {
 			st.Focused = s.focused.id
 		}
-		if s.output != nil {
+		if st.FocusedOutput == "" && s.output != nil {
 			st.FocusedOutput = s.output.name
 		}
 	}

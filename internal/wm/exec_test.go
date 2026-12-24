@@ -4,10 +4,12 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/grunclepug/stream/internal/command"
 	"github.com/grunclepug/stream/internal/config"
 	"github.com/grunclepug/stream/internal/layout"
+	"github.com/grunclepug/stream/internal/state"
 )
 
 func TestView(t *testing.T) {
@@ -211,35 +213,81 @@ func TestToggleTags(t *testing.T) {
 	}
 }
 
-// A seat left without an output, as after a VT switch on one monitor, gets
-// one back once an output is there again.
+// A seat left without an output, as after a VT switch, takes the first one
+// there is, and the one it had as soon as the outputs' names tell which that is.
 func TestEnsureOutput(t *testing.T) {
 	wm := &WM{}
-	s := &Seat{wm: wm}
+	s := &Seat{wm: wm, returnTo: "DP-2"}
 	s.ensureOutput() // no outputs: nothing to pick
 	if s.output != nil {
 		t.Fatal("output picked with none there")
 	}
 
-	a, b := &Output{wm: wm}, &Output{wm: wm}
+	a, b := &Output{wm: wm, added: time.Now()}, &Output{wm: wm, added: time.Now()}
 	wm.outputs = []*Output{a, b}
-	w := &Window{output: b}
-	s.focused = w
-	s.ensureOutput()
-	if s.output != b {
-		t.Error("seat didn't take its focused window's output")
-	}
-
-	s.output, s.focused = nil, nil
 	s.ensureOutput()
 	if s.output != a {
-		t.Error("seat without a focused window didn't take the first output")
+		t.Error("seat didn't take the first output while they have no names")
 	}
-
-	s.output = b
+	a.name, b.name = "DP-1", "DP-2"
 	s.ensureOutput()
 	if s.output != b {
+		t.Error("seat didn't go back to its output")
+	}
+
+	// It goes back once: focus stays where the user moves it.
+	s.output = a
+	s.ensureOutput()
+	if s.output != a {
 		t.Error("seat's output changed while it had one")
+	}
+
+	// The output it had is gone: it stays on the first one.
+	s.output, s.returnTo = nil, "DP-3"
+	s.ensureOutput()
+	if s.output != a || s.returnTo != "" {
+		t.Errorf("seat still waits for output %q, which is gone", s.returnTo)
+	}
+}
+
+// Windows that show without anyone choosing one, as after a monitor was
+// unplugged, still leave one focused.
+func TestEnsureFocus(t *testing.T) {
+	o := &Output{tagset: [2]uint32{1, 1}}
+	other := &Output{tagset: [2]uint32{1, 1}}
+	a, b := &Window{tags: 1}, &Window{tags: 1}
+	hidden, elsewhere := &Window{tags: 2}, &Window{tags: 1}
+	for _, w := range []*Window{hidden, a, b} {
+		o.attachBottom(w, w.tags)
+	}
+	other.attachBottom(elsewhere, 1)
+
+	tests := []struct {
+		name          string
+		focused, want *Window
+	}{
+		{"nothing focused", nil, a},
+		{"focused window hidden", hidden, a},
+		{"focused window on another output", elsewhere, a},
+		{"focused window shows", b, b},
+	}
+	for _, tt := range tests {
+		s := &Seat{output: o, focused: tt.focused}
+		s.ensureFocus()
+		if s.focused != tt.want {
+			t.Errorf("%s: wrong window focused", tt.name)
+		}
+		if o.lastFocused() != tt.want {
+			t.Errorf("%s: the focused window isn't the output's last focused", tt.name)
+		}
+	}
+
+	// A window waiting for its output to come back keeps its focus.
+	parked := &Window{tags: 1}
+	s := &Seat{output: o, focused: parked}
+	s.ensureFocus()
+	if s.focused != parked {
+		t.Error("lost the focused window while its output is away")
 	}
 }
 
@@ -260,14 +308,14 @@ func TestAdoptParked(t *testing.T) {
 
 	wm := &WM{}
 	ws := park(wm, 1<<2, 1, 0) // tag 3, tag 1, a hidden scratchpad
-	o := &Output{wm: wm, tagset: [2]uint32{1, 1}}
+	o := &Output{wm: wm, tagset: [2]uint32{1, 1}, added: time.Now()}
 	wm.outputs = []*Output{o}
-	wm.adoptOrphans() // not named yet: the windows wait
+	wm.adoptParked() // not named yet: the windows wait
 	if ws[0].output != nil {
 		t.Fatal("parked window adopted by an unnamed output")
 	}
 	o.name = "eDP-1"
-	wm.adoptOrphans()
+	wm.adoptParked()
 	for i, want := range []uint32{1 << 2, 1, 0} {
 		if ws[i].output != o || ws[i].tags != want {
 			t.Errorf("window %d: output %v, tags %#b; want back on eDP-1 with %#b", i, ws[i].output, ws[i].tags, want)
@@ -284,7 +332,7 @@ func TestAdoptParked(t *testing.T) {
 	ws = park(wm, 1<<2)
 	other := &Output{wm: wm, name: "HDMI-A-1", tagset: [2]uint32{1 << 4, 1 << 4}}
 	wm.outputs = []*Output{other}
-	wm.adoptOrphans()
+	wm.adoptParked()
 	if ws[0].output != other || ws[0].tags != 1<<4 {
 		t.Errorf("on another output: tags %#b, want its shown tags %#b", ws[0].tags, uint32(1<<4))
 	}
@@ -337,5 +385,40 @@ func TestUnlockResendsFocusPerSeat(t *testing.T) {
 		if s.focused != w || s.sent != w || s.resend {
 			t.Errorf("unlock disturbed layer focus %d", s.layerFocus)
 		}
+	}
+}
+
+// Restored windows stack as they were, below the ones that opened while swm
+// restarted, in whatever order river lists them.
+func TestRestack(t *testing.T) {
+	tests := []struct {
+		name          string
+		stack, listed []string
+		want          []string
+	}{
+		{"saved order", []string{"a", "b", "c"}, []string{"c", "a", "b"}, []string{"a", "b", "c"}},
+		{"new window listed first", []string{"a", "b"}, []string{"new", "b", "a"}, []string{"a", "b", "new"}},
+		{"new window listed last", []string{"a", "b"}, []string{"b", "a", "new"}, []string{"a", "b", "new"}},
+		{"no order saved", nil, []string{"b", "a"}, []string{"b", "a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WM{}
+			wm.persist.saved = &state.State{Stack: tt.stack}
+			for _, id := range tt.listed {
+				if w := (&Window{wm: wm, id: id}); id == "new" {
+					wm.raise(w)
+				} else {
+					wm.restack(w)
+				}
+			}
+			var got []string
+			for _, w := range wm.raised {
+				got = append(got, w.id)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("stacked %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

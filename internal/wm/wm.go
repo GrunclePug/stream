@@ -15,6 +15,7 @@ import (
 
 	"github.com/grunclepug/stream/internal/config"
 	"github.com/grunclepug/stream/internal/ipc"
+	"github.com/grunclepug/stream/internal/layout"
 	"github.com/grunclepug/stream/internal/proto"
 	"hazelnut.eclair.cafe/wlcl"
 )
@@ -149,12 +150,6 @@ func Run(ctx context.Context, log *slog.Logger, cfgPath string) (err error) {
 	wm.bindLibinput()
 	wm.cfgErrors = errorLines(cfgErr)
 	log.Info("connected to river")
-	if len(wm.persist.saved.Windows) > 0 {
-		// Restored windows wait for outputs to be named; make sure a manage
-		// sequence comes when the wait is over.
-		t := time.AfterFunc(restoreWait, wm.poke)
-		defer t.Stop()
-	}
 
 	if path, err := ipc.SocketPath(); err != nil {
 		log.Warn("no control socket: " + err.Error())
@@ -347,14 +342,17 @@ func (wm *WM) HandleRiverWindowManagerV1Seat(ctx context.Context, id proto.River
 // since the last manage sequence. The order matters: objects that went away
 // are removed first, so nothing below sees them.
 func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
+	for _, o := range wm.outputs {
+		o.followArea()
+	}
 	wm.reapWindows()
 	wm.reapOutputs()
 	wm.seats = slices.DeleteFunc(wm.seats, (*Seat).destroyIfRemoved)
 
-	wm.adoptOrphans()
 	for _, s := range wm.seats {
 		s.ensureOutput()
 	}
+	wm.adoptParked()
 	// Pointer motion alone doesn't start a manage sequence, so the pointer
 	// may have moved to another output since the last one. That decides
 	// where new windows open, so it comes first.
@@ -369,12 +367,14 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 	}
 	wm.finishRestore()
 	for _, s := range wm.seats {
+		s.ensureFocus() // commands act on the focused window
 		s.runBindings()
 	}
 	wm.runRequests()
 	for _, s := range wm.seats {
 		s.manageDragRequests()
 		s.manageOp()
+		s.ensureFocus()
 	}
 	for _, o := range wm.outputs {
 		o.arrange()
@@ -420,14 +420,17 @@ func (wm *WM) focusedOutput() *Output {
 // focused output's shown tags as the new master, focused, as dwm does.
 // Matching rules can float or tile it and send it to other tags or another
 // output; it is only focused if it opens where the user is looking.
+//
+// A window stays new, and is tried again next manage sequence, while there is
+// no output or one isn't named yet: an output gets its tags back with its name,
+// and rules and saved windows ask for outputs by name.
 func (wm *WM) manageNew(w *Window) {
-	restored, wait := wm.restoreWindow(w)
-	if wait {
-		return // still new: tried again next manage sequence
+	if len(wm.outputs) == 0 || wm.awaitingNames() {
+		return
 	}
 	w.new = false
 	w.obj.SetCapabilities(proto.RiverWindowV1CapabilitiesFullscreen)
-	if restored {
+	if wm.restoreWindow(w) {
 		return
 	}
 	w.floating = w.parent != nil || w.fixedSize()
@@ -458,9 +461,6 @@ func (wm *WM) manageNew(w *Window) {
 	wm.raise(w) // new windows map on top, as in dwm
 	wm.log.Debug("window", "id", w.id, "app_id", w.appID, "title", w.title, "floating", w.floating, "scratchpad", w.scratch)
 
-	if o == nil {
-		return // adopted when an output appears
-	}
 	o.attach(w)
 	if tags != 0 {
 		w.tags = tags
@@ -472,6 +472,7 @@ func (wm *WM) manageNew(w *Window) {
 	}
 	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
 		s.focus(w)
+		wm.persist.focus = "" // also if it opened while swm restarted
 	}
 }
 
@@ -505,31 +506,39 @@ func (wm *WM) outputNamed(name string) *Output {
 	return nil
 }
 
-// adoptOrphans gives windows without an output one. Parked windows go back
-// to their output with their tags and order once it's named, or else to the
-// focused output; windows that opened with no output go to the focused one.
-func (wm *WM) adoptOrphans() {
-	o := wm.focusedOutput()
-	if o == nil {
+// adoptParked puts parked windows back once the outputs are named: on their own
+// output, with their tags and order, or else on the focused one.
+func (wm *WM) adoptParked() {
+	if len(wm.parked) == 0 || len(wm.outputs) == 0 || wm.awaitingNames() {
 		return
 	}
-	if len(wm.parked) > 0 && !wm.unnamedOutputs() {
-		for _, w := range wm.parked {
-			if m := wm.outputNamed(w.parkedOn); m != nil {
-				tags := w.tags
-				m.attachBottom(w)
-				w.tags = tags
-			} else {
-				o.attachBottom(w)
-			}
-			w.parkedOn = ""
+	for _, w := range wm.parked {
+		if m := wm.outputNamed(w.parkedOn); m != nil {
+			m.attachBottom(w, w.tags)
+			w.shiftFloat(w.parkedAt, m.area)
+			w.keepReachable(m.usable)
+			wm.persist.reorderLater(m)
+		} else {
+			wm.focusedOutput().takeIn(w, w.parkedAt)
 		}
-		wm.parked = nil
+		w.parkedOn = ""
 	}
-	for _, w := range wm.windows {
-		if w.output == nil && !w.new && w.parkedOn == "" {
-			o.attach(w)
-		}
+	wm.parked = nil
+}
+
+// takeIn adds a window whose output, which was at from, went away. It shows,
+// unless it's a scratchpad that is put away.
+func (o *Output) takeIn(w *Window, from layout.Rect) {
+	tags := o.tags()
+	if w.tags == 0 {
+		tags = 0
+	}
+	last := o.lastFocused()
+	o.attachBottom(w, tags)
+	w.shiftFloat(from, o.area)
+	w.keepInside(o.usable)
+	if last != nil && o.isFloating(last) {
+		o.wm.raise(last) // not covered by the window that came
 	}
 }
 
@@ -574,17 +583,20 @@ func (wm *WM) reapOutputs() {
 		for _, w := range o.clients {
 			w.output = nil
 			if fallback != nil {
-				fallback.attachBottom(w)
+				fallback.takeIn(w, o.area)
 			} else {
 				// No other output: the windows wait for this one, as on a
 				// VT switch, when river removes every output.
-				w.parkedOn = o.name
+				w.parkedOn, w.parkedAt = o.name, o.area
 				wm.parked = append(wm.parked, w)
 			}
 		}
 		for _, s := range wm.seats {
 			if s.output == o {
 				s.output = fallback
+				if fallback == nil {
+					s.returnTo = o.name
+				}
 			}
 		}
 		if wm.defaultOutput == o {

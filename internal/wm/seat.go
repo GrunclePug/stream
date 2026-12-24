@@ -30,6 +30,10 @@ type Seat struct {
 
 	focused *Window
 	output  *Output // the focused monitor, dwm's selmon
+	// returnTo names the output to focus once the outputs are known: the
+	// focused one before the previous swm stopped, or before every output
+	// went away.
+	returnTo string
 
 	// sent is the window river was last asked to focus. When river's focus
 	// may differ (a layer surface or lock screen took it), resend is set.
@@ -68,6 +72,9 @@ func newSeat(wm *WM, obj proto.RiverSeatV1) *Seat {
 	s.layer.SetUserData(s)
 	if len(wm.outputs) > 0 {
 		s.output = wm.outputs[0]
+	}
+	if len(wm.seats) == 0 {
+		s.returnTo, wm.persist.saved.FocusedOutput = wm.persist.saved.FocusedOutput, ""
 	}
 	return s
 }
@@ -136,15 +143,38 @@ func (s *Seat) focusRaise(w *Window) {
 	}
 }
 
-// ensureOutput gives a seat left without an output, as after a VT switch,
-// its focused window's output, or else the first one.
+// ensureOutput gives a seat without an output, as after a VT switch, the
+// first one, and moves it to the one it had once the outputs' names are known.
 func (s *Seat) ensureOutput() {
-	switch {
-	case s.output != nil || len(s.wm.outputs) == 0:
-	case s.focused != nil && s.focused.output != nil:
-		s.output = s.focused.output
-	default:
+	if len(s.wm.outputs) == 0 {
+		return
+	}
+	if s.output == nil {
 		s.output = s.wm.outputs[0]
+	}
+	if s.returnTo == "" || s.wm.awaitingNames() {
+		return
+	}
+	if o := s.wm.outputNamed(s.returnTo); o != nil {
+		s.output = o
+	}
+	s.returnTo = ""
+}
+
+// ensureFocus keeps a window focused whenever the focused output shows any, as
+// dwm's focus(NULL) does: windows can come and go without a command or the
+// pointer choosing one, as when a monitor is unplugged.
+func (s *Seat) ensureFocus() {
+	w := s.focused
+	if s.output == nil || (w != nil && w.output == nil) {
+		return // the focused window waits for its output to come back
+	}
+	last := s.output.lastFocused()
+	if w == nil || w.output != s.output || !w.visible() {
+		w = last
+	}
+	if w != s.focused || w != last {
+		s.focusRaise(w)
 	}
 }
 
