@@ -188,8 +188,8 @@ func (s *Seat) ensureFocus() {
 		w = last // which is f, if there is one
 	}
 	if f != nil && f != w {
-		w.output.touch(w)
 		w.waiting = true
+		w.output.touch(w) // still after those that opened behind f with it
 		s.focusRaise(f)
 		s.yielded = w
 	} else if w != s.focused || w != last {

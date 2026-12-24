@@ -369,16 +369,18 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 	if time.Since(wm.relaid) >= relayWait {
 		wm.relaid = time.Time{}
 	}
+	wm.restoreWindows()
+	wm.sendHome()
+	wm.finishRestore()
+	for _, s := range wm.seats {
+		s.ensureFocus()
+	}
+	// What programs did while swm or the monitors were away comes once all is as
+	// it was before.
 	for _, w := range wm.windows {
 		if w.new {
 			wm.manageNew(w)
 		}
-	}
-	wm.sendHome()
-	wm.finishRestore()
-	// What programs asked for while swm or the monitors were away comes once
-	// all is as it was before.
-	for _, w := range wm.windows {
 		w.manageRequests()
 	}
 	for _, s := range wm.seats {
@@ -447,11 +449,7 @@ func (wm *WM) manageNew(w *Window) {
 	if len(wm.outputs) == 0 || wm.awaitingNames() {
 		return
 	}
-	w.new = false
-	w.obj.SetCapabilities(proto.RiverWindowV1CapabilitiesFullscreen)
-	if wm.restoreWindow(w) {
-		return
-	}
+	w.accept()
 	w.floating = w.parent != nil || w.fixedSize()
 	o := wm.focusedOutput()
 	var tags uint32
@@ -500,7 +498,6 @@ func (wm *WM) manageNew(w *Window) {
 	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
 		if !w.waiting {
 			s.focus(w)
-			wm.persist.focus, wm.persist.yielded = "", "" // also if it opened while swm restarted
 		}
 	}
 }

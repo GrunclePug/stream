@@ -86,15 +86,23 @@ func (o *Output) restoreOutput() {
 	}
 }
 
-// restoreWindow puts a window the previous swm managed back where it was, and
-// reports whether it was one.
-func (wm *WM) restoreWindow(w *Window) bool {
-	p := &wm.persist
-	sw := p.saved.Windows[w.id]
-	if w.id == "" || sw == nil {
-		return false
+// restoreWindows puts the windows the previous swm managed back where they were.
+// They wait as new ones do (see manageNew).
+func (wm *WM) restoreWindows() {
+	if len(wm.outputs) == 0 || wm.awaitingNames() {
+		return
 	}
-	delete(p.saved.Windows, w.id)
+	for _, w := range wm.windows {
+		if sw := wm.persist.saved.Windows[w.id]; w.new && w.id != "" && sw != nil {
+			delete(wm.persist.saved.Windows, w.id)
+			w.accept()
+			wm.restoreWindow(w, sw)
+		}
+	}
+}
+
+func (wm *WM) restoreWindow(w *Window, sw *state.Window) {
+	p := &wm.persist
 
 	w.floating, w.weight, w.waiting, w.restored = sw.Floating, sw.Weight, sw.Waiting, true
 	w.float = layout.Rect{X: sw.Float.X, Y: sw.Float.Y, W: sw.Float.W, H: sw.Float.H}
@@ -126,7 +134,6 @@ func (wm *WM) restoreWindow(w *Window) bool {
 		w.setFullscreen(true)
 	}
 	wm.log.Debug("window restored", "id", w.id, "app_id", w.appID, "output", o.name, "tags", w.tags)
-	return true
 }
 
 // areaOf returns the saved area of the output called name: where its windows'

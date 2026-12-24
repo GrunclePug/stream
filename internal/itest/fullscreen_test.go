@@ -341,6 +341,51 @@ func TestDialogEndsFullscreen(t *testing.T) {
 	c.await("e did not get the keyboard", func() bool { return kb.focus == e.surface })
 }
 
+// So does one that opens together with its window asking for fullscreen, as may
+// happen while swm restarts or no monitor is there.
+func TestDialogWithFullscreenRequest(t *testing.T) {
+	for _, vt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("VT switch %v", vt), func(t *testing.T) {
+			s := startSession(t, config)
+			c := s.connect()
+			kb := c.watchKeyboard()
+			a := c.openWindow("a", red)
+			c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+			if vt {
+				c.enableOutputs()
+				s.expectOutputs()
+			} else {
+				s.stopSwm()
+			}
+			a.askFullscreen("")
+			d := c.open(windowSpec{title: "d", rgb: blue, w: 300, h: 200, parent: a})
+			if vt {
+				c.enableOutputs(left)
+				s.expectOutputs(left)
+			} else {
+				s.startSwm()
+			}
+			c.await("the dialog did not get the keyboard", func() bool { return kb.focus == d.surface })
+			s.expect("the dialog shows", colours(probe{name: "d", x: 0.5, y: 0.5, rgb: blue}))
+		})
+	}
+}
+
+// A window that waits behind a fullscreen one on another tag, both shown, still
+// does after another view.
+func TestBehindFullscreenOnOtherTag(t *testing.T) {
+	s, c, kb, a := startFullscreen(t, config+"rule -title b tag 2\n")
+	s.streamctl("toggle-view", "2")
+	b := c.openWindow("b", green)
+	c.await("b did not open", func() bool { return b.curW > 0 })
+	s.streamctl("view", "3")
+	s.streamctl("view", "prev")
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+	s.expect("a still covers b", covers("a", red, 0, 1))
+	s.streamctl("toggle-fullscreen")
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+}
+
 // An overlay, as a screenshot tool puts over the screen to select a part of it,
 // isn't a window: it shows over a fullscreen window, gets the keyboard, and
 // leaves the window fullscreen.

@@ -101,6 +101,12 @@ func newWindow(wm *WM, obj proto.RiverWindowV1) *Window {
 	return w
 }
 
+// accept starts managing a window river reported.
+func (w *Window) accept() {
+	w.new = false
+	w.obj.SetCapabilities(proto.RiverWindowV1CapabilitiesFullscreen)
+}
+
 func (w *Window) destroy() {
 	w.node.Destroy()
 	w.obj.Destroy()

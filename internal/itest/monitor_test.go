@@ -964,3 +964,32 @@ func TestReplugTwoFullscreen(t *testing.T) {
 		})
 	}
 }
+
+// The keyboard goes back to where it was too if the fullscreen window that took
+// it ends fullscreen while the monitors return and swm restarts.
+func TestReplugAndLeaveFullscreen(t *testing.T) {
+	for _, stays := range []string{left, right} {
+		t.Run("left with "+stays, func(t *testing.T) {
+			s, c := startTwoMonitors(t, right)
+			kb := c.watchKeyboard()
+			f := c.openWindow("f", green)
+			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+			s.streamctl("toggle-fullscreen")
+			s.streamctl("focus-mon", "next")
+			a := c.openWindow("a", red)
+			c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+			c.enableOutputs(stays)
+			s.expectOutputs(stays)
+			c.await("f did not get the keyboard along with the screen", func() bool { return kb.focus == f.surface })
+
+			s.stopSwm()
+			c.enableOutputs(left, right)
+			f.leaveFullscreen()
+			s.startSwm()
+			s.expectOutputs(left, right)
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+			s.expect("both tiled", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}, probe{name: "f", x: 0.75, y: 0.5, rgb: green}))
+			s.expectFocusedOutput(left)
+		})
+	}
+}

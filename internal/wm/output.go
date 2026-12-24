@@ -219,14 +219,13 @@ func (o *Output) covering() *Window {
 	return nil
 }
 
-// covered reports whether a fullscreen window covers w, or will once its tags
-// are shown.
+// covered reports whether a fullscreen window covers w, or may once w shows.
 func (o *Output) covered(w *Window) bool {
 	if w.visible() {
 		f := o.covering()
 		return f != nil && f != w
 	}
-	return slices.ContainsFunc(o.clients, func(c *Window) bool { return c != w && c.fullscreen && c.tags&w.tags != 0 })
+	return slices.ContainsFunc(o.clients, func(c *Window) bool { return c != w && c.fullscreen })
 }
 
 // uncover ends fullscreen for every window shown, so another one can be seen.
