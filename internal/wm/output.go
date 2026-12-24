@@ -131,23 +131,20 @@ func (o *Output) detach(w *Window) {
 	w.output = nil
 }
 
-// touch moves w to the front of the focus history. A fullscreen window stays
-// behind the windows it covers that were ahead of it, as those that opened
-// since are: they are next once it isn't fullscreen any more.
+// touch moves w to the front of the focus history. A fullscreen window goes
+// behind the ones that wait for it.
 func (o *Output) touch(w *Window) {
-	var ahead, rest []*Window
-	covered := w.fullscreen
+	var waiting, rest []*Window
 	for _, c := range o.focusOrder {
 		switch {
 		case c == w:
-			covered = false
-		case covered && c.visible() && !c.fullscreen:
-			ahead = append(ahead, c)
+		case w.fullscreen && !c.fullscreen && c.waiting && c.visible():
+			waiting = append(waiting, c)
 		default:
 			rest = append(rest, c)
 		}
 	}
-	o.focusOrder = slices.Concat(ahead, []*Window{w}, rest)
+	o.focusOrder = slices.Concat(waiting, []*Window{w}, rest)
 }
 
 // tags returns the tags shown.
@@ -238,6 +235,13 @@ func (o *Output) lastFocused() *Window {
 	return nil
 }
 
+// raiseLast puts that window above the other floating ones, if it floats.
+func (o *Output) raiseLast() {
+	if w := o.lastFocused(); w != nil && o.isFloating(w) {
+		o.wm.raise(w)
+	}
+}
+
 // isFloating reports whether w is placed by its own geometry rather than by
 // the layout.
 func (o *Output) isFloating(w *Window) bool {
@@ -248,8 +252,12 @@ func (o *Output) isFloating(w *Window) bool {
 // set in render, once river reports the sizes the windows took.
 func (o *Output) arrange() {
 	bw := o.wm.cfg.BorderWidth
+	f := o.covering()
 	var tiled []*Window
 	for _, w := range o.clients {
+		if w.visible() && (f == nil || f == w) {
+			w.waiting = false
+		}
 		if w.fullscreen && w.fullscreenOn != o {
 			// It moved here, by itself or because its output went away,
 			// which can end fullscreen on river's side.

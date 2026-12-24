@@ -30,7 +30,7 @@ When `swm` exits, river keeps every window open, and the next window manager to 
 
 To put each window back where it was, `swm` saves its state whenever it changes:
 
-* for each window: its monitor, tags, floating size and place, height in its column, whether it's fullscreen or a scratchpad, and, if its monitor was unplugged, where it goes back to;
+* for each window: its monitor, tags, floating size and place, height in its column, whether it's fullscreen, a scratchpad or waiting behind a fullscreen window, and, if its monitor was unplugged, where it goes back to;
 * for each monitor: its position and size, its shown tags, each tag's layout, master size and master count, its gap, and the order of its windows;
 * which window and monitor have the focus, and how floating windows stack.
 

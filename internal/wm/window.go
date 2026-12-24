@@ -84,8 +84,14 @@ type Window struct {
 	decorationHint       uint32
 	decorationPending    bool
 
-	new    bool // not seen by a manage sequence yet
-	closed bool
+	// waiting is set for a window that opened behind a fullscreen one, or had
+	// the focus until one covered it. It's focused next once it can be seen.
+	waiting bool
+
+	new      bool      // not seen by a manage sequence yet
+	restored bool      // it was open before swm started
+	shown    time.Time // when it first had a size, unless it's restored
+	closed   bool
 }
 
 func newWindow(wm *WM, obj proto.RiverWindowV1) *Window {
@@ -97,6 +103,13 @@ func newWindow(wm *WM, obj proto.RiverWindowV1) *Window {
 func (w *Window) destroy() {
 	w.node.Destroy()
 	w.obj.Destroy()
+}
+
+// openWait is how long a window counts as just opening after it first shows.
+const openWait = 2 * time.Second
+
+func (w *Window) opening() bool {
+	return !w.restored && (w.width == 0 || time.Since(w.shown) < openWait)
 }
 
 // belongsTo reports whether w is a dialog of p, or of one of its dialogs.
@@ -162,6 +175,7 @@ func (w *Window) setFullscreen(on bool) {
 	w.obj.ExitFullscreen()
 	w.obj.InformNotFullscreen()
 	w.proposed = false // the next arrange must propose and position again
+	w.output.raiseLast()
 	for _, s := range w.wm.seats {
 		if s.focused == w {
 			s.refocus()
@@ -318,6 +332,9 @@ func (w *Window) HandleRiverWindowV1DimensionsHint(ctx context.Context, minW, mi
 }
 
 func (w *Window) HandleRiverWindowV1Dimensions(ctx context.Context, width, height int32) {
+	if w.width == 0 {
+		w.shown = time.Now()
+	}
 	if width != w.width || height != w.height {
 		if !w.resizing && time.Since(w.resizeEnd) > resizeWait {
 			w.settle()
@@ -343,13 +360,13 @@ func (w *Window) HandleRiverWindowV1DecorationHint(ctx context.Context, hint uin
 	w.decorationHint, w.decorationPending = hint, true
 }
 
-// HandleRiverWindowV1FullscreenRequested notes the output the program names, if
-// the window has shown already. One that is just opening opens where the user
-// is: many programs, games among them, name the first output then, whatever the
-// user chose.
+// HandleRiverWindowV1FullscreenRequested notes the output the program names,
+// except for a window that is just opening, which stays where the user is: SDL
+// names the first output then, some of it only once the window shows, so games
+// would leave the output they were started for.
 func (w *Window) HandleRiverWindowV1FullscreenRequested(ctx context.Context, output proto.RiverOutputV1) {
 	w.fullscreenRequest, w.fullscreenWish, w.exitRequest = true, nil, false
-	if output.IsSet() && w.width > 0 {
+	if output.IsSet() && !w.opening() {
 		w.fullscreenWish = output.UserData().(*Output)
 	}
 }

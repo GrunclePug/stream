@@ -58,6 +58,7 @@ type Window struct {
 	Weight     float64 `json:"weight,omitempty"`
 	Fullscreen bool    `json:"fullscreen,omitempty"`
 	Scratch    string  `json:"scratchpad,omitempty"`
+	Waiting    bool    `json:"waiting,omitempty"` // next to be focused, once no longer covered
 	Home       *Home   `json:"home,omitempty"`
 }
 

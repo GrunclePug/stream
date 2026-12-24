@@ -30,6 +30,10 @@ type Seat struct {
 
 	focused *Window
 	output  *Output // the focused monitor, dwm's selmon
+	// yielded is the window that had the focus until a fullscreen one covered it,
+	// as when they share a monitor while the other is unplugged. It gets the focus
+	// back when they part, unless another window was focused since.
+	yielded *Window
 	// returnTo names the output to focus once the outputs are known: the
 	// focused one before the previous swm stopped, or before every output
 	// went away.
@@ -61,6 +65,9 @@ type Seat struct {
 	// last manage sequence.
 	lastHovered *Window
 	locked      bool
+	// adrift is set when the output the pointer is on goes away, until river
+	// has moved the pointer to another one.
+	adrift bool
 
 	removed bool
 }
@@ -112,6 +119,9 @@ func (s *Seat) forget(w *Window) {
 	if s.op.w == w || s.op.below == w {
 		s.endOp()
 	}
+	if s.yielded == w {
+		s.yielded = nil
+	}
 	if s.sent == w {
 		s.sent, s.resend = nil, true
 	}
@@ -126,11 +136,11 @@ func (s *Seat) forget(w *Window) {
 // focus gives w the keyboard focus and makes its output the focused one. A
 // nil w leaves the seat with no window focused.
 func (s *Seat) focus(w *Window) {
-	s.focused = w
+	s.focused, s.yielded = w, nil
 	if w == nil || w.output == nil {
 		return
 	}
-	s.output = w.output
+	s.output, w.waiting = w.output, false
 	w.output.touch(w)
 }
 
@@ -167,16 +177,26 @@ func (s *Seat) ensureOutput() {
 // window shows, that is the one, so what is typed never goes to a window that
 // can't be seen.
 func (s *Seat) ensureFocus() {
+	if y := s.yielded; y != nil && y.visible() && y.output.covering() == nil {
+		s.focusRaise(y)
+	}
 	w := s.focused
 	if s.output == nil || (w != nil && w.output == nil) {
 		return // the focused window waits for its output to come back
 	}
 	last := s.output.lastFocused()
-	if w == nil || w.output != s.output || !w.visible() || s.output.covering() != nil {
+	if w == nil || w.output != s.output || !w.visible() {
 		w = last
 	}
-	if w != s.focused || w != last {
+	if f := s.output.covering(); f != nil && f != w {
+		w.output.touch(w)
+		w.waiting = true
+		s.focusRaise(f)
+		s.yielded = w
+	} else if w != s.focused || w != last {
 		s.focusRaise(w)
+	} else if w != nil {
+		w.output.touch(w) // it may just have come here from another output
 	}
 }
 
@@ -196,6 +216,9 @@ func (s *Seat) manageInput() {
 	// means nothing to the windows, nor does what it's over after unlocking.
 	locked := s.locked || s.wm.locked
 	s.locked = s.wm.locked
+	// Nor does river moving it off an output that went away.
+	adrift := s.adrift
+	s.adrift = adrift && !s.moved && s.wm.outputAt(s.px, s.py) == nil
 
 	if w := s.interacted; w != nil && w.output != nil && !locked {
 		s.focusRaise(w)
@@ -203,7 +226,7 @@ func (s *Seat) manageInput() {
 		// takes it back, also for the window that was focused already.
 		s.resend = true
 	}
-	if s.moved && !locked {
+	if s.moved && !locked && !adrift {
 		switch h := s.hovered; {
 		case h != nil && h.output != nil && h != s.lastHovered:
 			s.focus(h)

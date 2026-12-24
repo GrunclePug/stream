@@ -348,9 +348,22 @@ type windowSpec struct {
 	cell   int32   // it only takes multiples of this size, as terminals do
 	parent *window // it's a dialog of this window
 
-	fullscreen bool   // it asks for fullscreen before it shows,
-	monitor    string // naming this monitor, if any
+	fullscreen askTime // when it asks for fullscreen while opening
+	monitor    string  // the monitor it names then, if any
 }
+
+// askTime is when a window that is opening asks for fullscreen.
+type askTime int
+
+const (
+	never        askTime = iota
+	atOnce               // before it's told a size
+	beforeBuffer         // when it's told a size, before it shows, as SDL 2 does
+	afterBuffer          // as soon as it shows, as SDL 3 does for a display mode
+)
+
+// openWait is longer than swm takes a window for just opening.
+const openWait = 2500 * time.Millisecond
 
 // configure is a size swm asked a window to take.
 type configure struct {
@@ -477,7 +490,7 @@ func (c *client) open(spec windowSpec) *window {
 			w.top.SetMinSize(w.w, w.h)
 			w.top.SetMaxSize(w.w, w.h)
 		}
-		if w.fullscreen {
+		if w.fullscreen == atOnce {
 			w.top.SetFullscreen(c.wlOutputs[w.monitor])
 		}
 		w.surface.Commit()
@@ -501,6 +514,12 @@ func (w *window) HandleXdgSurfaceConfigure(ctx context.Context, serial uint32) {
 }
 
 func (w *window) answer(cfg configure) {
+	if w.curW == 0 && w.fullscreen == beforeBuffer {
+		w.top.SetFullscreen(w.c.wlOutputs[w.monitor])
+	}
+	if w.curW == 0 && w.fullscreen == afterBuffer {
+		defer func() { w.top.SetFullscreen(w.c.wlOutputs[w.monitor]) }()
+	}
 	w.xdgSurf.AckConfigure(cfg.serial)
 	width, height := cfg.w, cfg.h
 	switch {

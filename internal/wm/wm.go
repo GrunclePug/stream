@@ -426,8 +426,8 @@ func (wm *WM) focusedOutput() *Output {
 // output; it is only focused if it opens where the user is looking.
 //
 // river draws a fullscreen window above any other. A window that opens behind
-// one leaves it the focus (ensureFocus), unless it can't wait: a scratchpad that
-// was called up and a dialog of the fullscreen window itself end fullscreen.
+// one waits for the focus, unless it's a scratchpad that was called up or a
+// dialog of the fullscreen window itself: those end fullscreen.
 //
 // A window stays new, and is tried again next manage sequence, while there is
 // no output or one isn't named yet: an output gets its tags back with its name,
@@ -468,7 +468,6 @@ func (wm *WM) manageNew(w *Window) {
 		_, called = wm.scratchSpawned[sp.Name]
 		delete(wm.scratchSpawned, sp.Name)
 	}
-	wm.raise(w) // new windows map on top, as in dwm
 	wm.log.Debug("window", "id", w.id, "app_id", w.appID, "title", w.title, "floating", w.floating, "scratchpad", w.scratch)
 
 	o.attach(w)
@@ -479,11 +478,18 @@ func (wm *WM) manageNew(w *Window) {
 		// river lets a program draw its window only once it has been given a
 		// size, and some do nothing until then.
 		w.propose(0, 0)
-	} else if f := o.covering(); f != nil && (called || w.belongsTo(f)) {
-		o.uncover()
+	} else if f := o.covering(); f != nil {
+		if called || w.belongsTo(f) {
+			o.uncover()
+		} else {
+			w.waiting = true
+		}
 	}
+	wm.raise(w) // new windows map on top, as in dwm
 	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
-		s.focus(w)
+		if !w.waiting {
+			s.focus(w)
+		}
 		wm.persist.focus = "" // also if it opened while swm restarted
 	}
 }
@@ -585,13 +591,15 @@ func (o *Output) takeIn(w *Window, from layout.Rect) {
 	if w.tags == 0 {
 		tags = 0
 	}
-	last := o.lastFocused()
 	o.attachBottom(w, tags)
+	for _, s := range o.wm.seats {
+		if s.focused == w {
+			o.touch(w) // it shows if another window here is fullscreen too
+		}
+	}
 	w.shiftFloat(from, o.area)
 	w.keepInside(o.usable)
-	if last != nil && o.isFloating(last) {
-		o.wm.raise(last) // not covered by the window that came
-	}
+	o.raiseLast() // not covered by the window that came
 }
 
 func (wm *WM) reapWindows() {
@@ -646,6 +654,7 @@ func (wm *WM) reapOutputs() {
 			}
 		}
 		for _, s := range wm.seats {
+			s.adrift = s.adrift || o.area.Contains(s.px, s.py)
 			if s.output == o {
 				s.output = fallback
 				if fallback == nil {

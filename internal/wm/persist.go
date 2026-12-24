@@ -1,6 +1,7 @@
 package wm
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"time"
@@ -91,7 +92,7 @@ func (wm *WM) restoreWindow(w *Window) bool {
 	}
 	delete(p.saved.Windows, w.id)
 
-	w.floating, w.weight = sw.Floating, sw.Weight
+	w.floating, w.weight, w.waiting, w.restored = sw.Floating, sw.Weight, sw.Waiting, true
 	w.float = layout.Rect{X: sw.Float.X, Y: sw.Float.Y, W: sw.Float.W, H: sw.Float.H}
 	if _, ok := wm.cfg.Scratchpad(sw.Scratch); ok && wm.scratchWindow(sw.Scratch) == nil {
 		w.scratch = sw.Scratch
@@ -179,9 +180,7 @@ func (wm *WM) finishRestore() {
 		if slices.ContainsFunc(o.clients, func(w *Window) bool { return w.parkedOn != "" }) {
 			merged = true
 			// The windows that came don't cover the one focused last.
-			if last := o.lastFocused(); last != nil && o.isFloating(last) {
-				wm.raise(last)
-			}
+			o.raiseLast()
 		}
 	}
 	p.reorder = p.reorder[:0]
@@ -258,6 +257,7 @@ func (wm *WM) saveState() {
 			Weight:     w.weight,
 			Fullscreen: w.fullscreen,
 			Scratch:    w.scratch,
+			Waiting:    w.waiting,
 			Home:       w.home,
 		}
 	}
@@ -271,8 +271,8 @@ func (wm *WM) saveState() {
 	}
 	if s := wm.primarySeat(); s != nil {
 		st.Focused, st.FocusedOutput = p.focus, s.returnTo // not restored yet
-		if st.Focused == "" && s.focused != nil {
-			st.Focused = s.focused.id
+		if w := cmp.Or(s.yielded, s.focused); st.Focused == "" && w != nil {
+			st.Focused = w.id
 		}
 		if st.FocusedOutput == "" && s.output != nil {
 			st.FocusedOutput = s.output.name

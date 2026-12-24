@@ -52,7 +52,7 @@ The window that shows fullscreen has the focus on its monitor, so what you type 
 * **Calling a scratchpad** ends fullscreen too.
 * **Launchers, lock screens and screenshot tools** that draw an overlay aren't windows: they show above it, and it stays fullscreen.
 
-A program can name the monitor to go fullscreen on, as mpv does with `--fs-screen`. Its window moves to that monitor, and stays there afterwards. A window that is just opening goes fullscreen where you are instead, since many games name the first monitor when they start; use a [rule](#rules) with `monitor` to open a program on a particular one.
+A program can name the monitor to go fullscreen on, as mpv does with `--fs-screen`. Its window moves to that monitor, and stays there afterwards. A window that has only just opened goes fullscreen where it is instead, since many games name the first monitor when they start; use a [rule](#rules) with `monitor` to open a program on a particular one.
 
 ## Borders and title bars
 
