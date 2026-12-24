@@ -973,9 +973,6 @@ func TestReplugAndEndFullscreen(t *testing.T) {
 	for name, end := range ends {
 		for i := range 6 {
 			stays, vt, restart := []string{left, right}[i%2], i >= 2, i < 2 || i >= 4
-			if name == "left" && vt && restart {
-				continue // swm forgets what a program asked for without a monitor
-			}
 			t.Run(fmt.Sprintf("%s, with %s, VT switch %v, restart %v", name, stays, vt, restart), func(t *testing.T) {
 				s, c := startTwoMonitors(t, right)
 				kb := c.watchKeyboard()

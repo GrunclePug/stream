@@ -319,8 +319,14 @@ func (w *Window) HandleRiverWindowV1Closed(ctx context.Context) {
 	w.closed = true
 }
 
+// HandleRiverWindowV1Identifier takes up what the window asked the previous swm for,
+// if that is still to be done. river tells it only once, and names the window before
+// it passes on anything newer.
 func (w *Window) HandleRiverWindowV1Identifier(ctx context.Context, identifier string) {
 	w.id = identifier
+	if on, ok := w.wm.persist.saved.Requests[identifier]; ok {
+		w.fullscreenRequest, w.exitRequest = on, !on
+	}
 }
 
 func (w *Window) HandleRiverWindowV1AppId(ctx context.Context, appID wlcl.NullString) {

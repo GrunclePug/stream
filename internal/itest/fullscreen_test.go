@@ -494,3 +494,77 @@ func TestOpenFullscreenWhereFocused(t *testing.T) {
 		})
 	}
 }
+
+// What a window asks for while no monitor is there happens once one is, also if swm
+// restarts in between. The last thing it asked for counts.
+func TestFullscreenRequestWithoutMonitor(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		opens      bool // a opens, fullscreen, while no monitor is there
+		fullscreen bool // a is fullscreen before
+		asks       []func(w *window)
+		during     bool // the last request comes while swm restarts
+		restarts   int
+		want       bool // a is fullscreen in the end
+	}{
+		{name: "enters", asks: []func(*window){enter}, restarts: 1, want: true},
+		{name: "enters, two restarts", asks: []func(*window){enter}, restarts: 2, want: true},
+		{name: "leaves", fullscreen: true, asks: []func(*window){leave}, restarts: 1},
+		{name: "opens", opens: true, restarts: 1, want: true},
+		{name: "changes its mind", asks: []func(*window){enter, leave}, restarts: 1},
+		{name: "changes its mind meanwhile", asks: []func(*window){enter, leave}, during: true, restarts: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := startSession(t, config)
+			c := s.connect()
+			kb := c.watchKeyboard()
+			b := c.openWindow("b", green)
+			c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+			var a *window
+			if !tt.opens {
+				a = c.openWindow("a", red)
+				c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+			}
+			if tt.fullscreen {
+				s.streamctl("toggle-fullscreen")
+				s.expect("a fullscreen", covers("a", red, 0, 1))
+			}
+			c.enableOutputs()
+			s.expectOutputs()
+			if tt.opens {
+				a = c.open(windowSpec{title: "a", rgb: red, fullscreen: atOnce})
+			}
+			for i, ask := range tt.asks {
+				if tt.during && i == len(tt.asks)-1 {
+					break
+				}
+				ask(a)
+				s.streamctl("mode", "normal") // swm has seen it once this is answered
+			}
+			for range tt.restarts {
+				s.streamctl("mode", "normal")
+				s.stopSwm()
+				if tt.during {
+					tt.asks[len(tt.asks)-1](a)
+				}
+				s.startSwm()
+			}
+
+			c.enableOutputs(left)
+			s.expectOutputs(left)
+			if tt.want {
+				s.expect("a covers all", covers("a", red, 0, 1))
+			} else {
+				s.expect("a next to b", colours(
+					probe{name: "a's border", x: 0, y: 0.5, dx: border / 2, rgb: magenta},
+					probe{name: "a", x: 0.25, y: 0.5, rgb: red},
+					probe{name: "b", x: 0.75, y: 0.5, rgb: green},
+				))
+			}
+			c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+		})
+	}
+}
+
+func enter(w *window) { w.askFullscreen("") }
+func leave(w *window) { w.leaveFullscreen() }
