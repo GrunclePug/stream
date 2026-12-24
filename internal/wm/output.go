@@ -95,7 +95,7 @@ func (o *Output) destroy() {
 // attach makes w the master of this output's stack, on the shown tags, and the
 // window to focus there next, as dwm does with new windows.
 func (o *Output) attach(w *Window) {
-	w.output, w.tags = o, o.tags()
+	w.output, w.tags, w.home = o, o.tags(), nil
 	o.clients = slices.Insert(o.clients, 0, w)
 	o.focusOrder = slices.Insert(o.focusOrder, 0, w)
 }

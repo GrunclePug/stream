@@ -97,20 +97,22 @@ func (wm *WM) restoreWindow(w *Window) bool {
 		w.scratch = sw.Scratch
 	}
 	wm.restack(w)
-	o, tags := wm.outputNamed(sw.Output), sw.Tags&allTags
+	w.tags, w.home = sw.Tags&allTags, sw.Home
+	o := wm.outputNamed(sw.Output)
 	if o != nil {
-		o.attachBottom(w, tags)
+		o.attachBottom(w, w.tags)
 		w.shiftFloat(p.areaOf(sw.Output, o.area), o.area)
 		w.keepReachable(o.usable)
 	} else {
 		// Its monitor is gone: like a window from an unplugged monitor, it
 		// goes onto the focused one's shown tags.
 		o = wm.focusedOutput()
-		if tags != 0 {
-			tags = o.tags()
-		}
+		w.leaveHome(sw.Output)
 		w.parkedOn = sw.Output
-		o.attachBottom(w, tags)
+		if w.tags != 0 {
+			w.tags = o.tags()
+		}
+		o.attachBottom(w, w.tags)
 		w.shiftFloat(p.areaOf(sw.Output, o.area), o.area)
 		w.keepInside(o.usable)
 	}
@@ -256,6 +258,7 @@ func (wm *WM) saveState() {
 			Weight:     w.weight,
 			Fullscreen: w.fullscreen,
 			Scratch:    w.scratch,
+			Home:       w.home,
 		}
 	}
 	for _, id := range p.saved.Stack {

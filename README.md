@@ -12,7 +12,7 @@ stream is a window manager for the [river](https://codeberg.org/river/river) Way
 
 * **dwm tiling**: master and stack with gaps, monocle and floating layouts. New windows become the master.
 * **dwm tags**: nine per monitor. A window can be on several, several can be shown at once, and each tag keeps its own layout.
-* **Several monitors**: each with its own tags. Windows sent across land on the shown tags, and nothing is lost when a monitor is unplugged or you switch VTs.
+* **Several monitors**: each with its own tags. Windows sent across land on the shown tags, and windows go back to their place when a monitor returns after it was unplugged or you switched VTs.
 * **Mouse**: focus follows the pointer. Mod+drag moves and resizes floating windows, moves tiled ones around the layout, and drags the dividers between them.
 * **Floating where it fits**: dialogs and fixed-size windows float, and fullscreen requests are honoured. Windows show only a border.
 * **Scratchpads and rules**: windows one key shows and hides, and rules that float, tag or place windows by app-id and title.

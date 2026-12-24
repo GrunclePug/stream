@@ -17,6 +17,7 @@ import (
 	"github.com/grunclepug/stream/internal/ipc"
 	"github.com/grunclepug/stream/internal/layout"
 	"github.com/grunclepug/stream/internal/proto"
+	"github.com/grunclepug/stream/internal/state"
 	"hazelnut.eclair.cafe/wlcl"
 )
 
@@ -367,6 +368,7 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 		}
 		w.manageRequests()
 	}
+	wm.sendHome()
 	wm.finishRestore()
 	for _, s := range wm.seats {
 		s.ensureFocus() // commands act on the focused window
@@ -530,10 +532,50 @@ func (wm *WM) adoptParked() {
 			wm.persist.reorderLater(m)
 			w.parkedOn = ""
 		} else {
+			w.leaveHome(w.parkedOn)
 			wm.focusedOutput().takeIn(w, w.parkedAt) // finishRestore puts it last
 		}
 	}
 	wm.parked = nil
+}
+
+// leaveHome notes where the window is on the output called name, which went
+// away, before it moves. One that had to move before keeps its first home.
+func (w *Window) leaveHome(name string) {
+	if w.home == nil && name != "" {
+		w.home = &state.Home{Output: name, Tags: w.tags, Float: state.Rect(w.float)}
+	}
+}
+
+// sendHome moves windows back to an output that returned: onto the tags and the
+// place they had, which finishRestore does for their order. The focus goes along
+// with a window, unless it's on a tag that isn't shown there.
+func (wm *WM) sendHome() {
+	if wm.awaitingNames() {
+		return
+	}
+	for _, w := range wm.windows {
+		if w.home == nil || w.output == nil {
+			continue
+		}
+		m, home := wm.outputNamed(w.home.Output), w.home
+		if m == nil {
+			continue
+		}
+		w.output.detach(w)
+		m.attachBottom(w, home.Tags&allTags)
+		w.float, w.dragged, w.tiled = layout.Rect(home.Float), 0, false
+		w.shiftFloat(wm.persist.areaOf(m.name, m.area), m.area)
+		w.keepReachable(m.usable)
+		wm.persist.reorderLater(m)
+		w.home, w.parkedOn = nil, ""
+		for _, s := range wm.seats {
+			if s.focused == w && w.visible() {
+				s.output = m
+			}
+		}
+		wm.log.Debug("window sent home", "id", w.id, "app_id", w.appID, "output", m.name, "tags", w.tags)
+	}
 }
 
 // takeIn adds a window whose output, which was at from, went away. It shows,
@@ -593,6 +635,7 @@ func (wm *WM) reapOutputs() {
 		for _, w := range o.clients {
 			w.output = nil
 			if fallback != nil {
+				w.leaveHome(o.name)
 				fallback.takeIn(w, o.area)
 			} else {
 				// No other output, or one that just came and gets its tags

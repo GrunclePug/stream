@@ -130,11 +130,11 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 	case "toggle-fullscreen":
 		w.setFullscreen(!w.fullscreen)
 	case "tag":
-		w.tags = tagMask(arg)
+		w.tags, w.home = tagMask(arg), nil
 		s.refocus()
 	case "toggle-tag":
 		if t := toggleTags(w.tags, arg, o.tags()); t != 0 {
-			w.tags = t
+			w.tags, w.home = t, nil
 			s.refocus()
 		}
 	case "tag-mon":
@@ -168,13 +168,13 @@ func (wm *WM) toggleScratchpad(s *Seat, name string) {
 		wm.spawn(sp.Command)
 	case w.output == nil: // it still waits for its monitor
 	case w.output == o && w.visible() && (o.covering() == nil || o.covering() == w):
-		w.tags = 0
+		w.tags, w.home = 0, nil
 		s.refocus()
 	default:
 		if w.output != o {
 			wm.sendToOutput(w, o, true)
 		}
-		w.tags, w.floating = o.tags(), true
+		w.tags, w.home, w.floating = o.tags(), nil, true
 		if !w.fullscreen {
 			o.uncover()
 		}

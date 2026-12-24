@@ -6,6 +6,7 @@ import (
 
 	"github.com/grunclepug/stream/internal/layout"
 	"github.com/grunclepug/stream/internal/proto"
+	"github.com/grunclepug/stream/internal/state"
 	"hazelnut.eclair.cafe/wlcl"
 )
 
@@ -45,6 +46,9 @@ type Window struct {
 	// the output called parkedOn, which was at parkedAt.
 	parkedOn string
 	parkedAt layout.Rect
+	// home is where the window was before its output went away, and goes back to
+	// with it. nil if it's there, or the user put it elsewhere since.
+	home     *state.Home
 	tags     uint32 // a bitmask: bit 0 is tag 1; 0 for a hidden scratchpad
 	scratch  string // the scratchpad this window is, if any
 	floating bool

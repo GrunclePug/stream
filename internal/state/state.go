@@ -58,6 +58,15 @@ type Window struct {
 	Weight     float64 `json:"weight,omitempty"`
 	Fullscreen bool    `json:"fullscreen,omitempty"`
 	Scratch    string  `json:"scratchpad,omitempty"`
+	Home       *Home   `json:"home,omitempty"`
+}
+
+// Home is where a window belongs that had to leave its monitor, and goes back
+// to when that returns.
+type Home struct {
+	Output string `json:"output"`
+	Tags   uint32 `json:"tags"`
+	Float  Rect   `json:"float"`
 }
 
 // Rect is the geometry of a floating window or a monitor.

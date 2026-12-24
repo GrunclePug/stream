@@ -276,15 +276,14 @@ func TestUnplugKeepsFocusedOnTop(t *testing.T) {
 
 	c.enableOutputs(left, right)
 	s.expectOutputs(left, right)
-	s.streamctl("focus-mon", "next") // to the empty left one, so b goes there
-	s.streamctl("focus-mon", "next")
-	s.streamctl("tag-mon", "next")
-	s.expect("b on the left monitor", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
-	s.expectState("a focused on the right", focusedTitle(right, "a"))
+	s.expect("a back on the left monitor", colours(
+		probe{name: "a", x: 0.25, y: 0.5, rgb: red},
+		probe{name: "b", x: 0.75, y: 0.5, rgb: green},
+	))
 	c.enableOutputs(left)
 	s.expectOutputs(left)
-	s.expectState("a still focused", focusedTitle(left, "a"))
-	s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	s.expectState("b still focused", focusedTitle(left, "b"))
+	s.expect("b on top", colours(probe{name: "b", x: 0.5, y: 0.5, rgb: green}))
 }
 
 // A floating window sent to another monitor lands on top of the floating ones
@@ -412,6 +411,110 @@ func TestOneMonitorComesBack(t *testing.T) {
 				probe{name: "b", x: 0.8, y: 0.5, rgb: green},
 			))
 			s.expectState("a focused", focusedTitle(tt.back, "a"))
+		})
+	}
+}
+
+// focusTitle moves the focus to the window titled title on the only monitor.
+func (s *session) focusTitle(title string) {
+	s.t.Helper()
+	for range 10 {
+		if strings.Contains(s.state(), fmt.Sprintf(`"title":%q`, title)) {
+			return
+		}
+		s.streamctl("focus", "next")
+	}
+	s.t.Fatalf("no window %s to focus", title)
+}
+
+// Windows go back to a monitor that was unplugged and returns, to the tags, the
+// order and the place they had there, also if swm restarts meanwhile. Those the
+// user put somewhere else since stay there.
+func TestReplugSendsWindowsBack(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			s, c := startTwoMonitors(t, right)
+			kb := c.watchKeyboard()
+			open := func(spec windowSpec) *window {
+				t.Helper()
+				w := c.open(spec)
+				c.await(spec.title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+				return w
+			}
+			open(windowSpec{title: "stays", rgb: blue})
+			s.streamctl("tag", "4")
+			open(windowSpec{title: "hidden", rgb: blue})
+			s.streamctl("tag", "5")
+			b := open(windowSpec{title: "b", rgb: green})
+			a := open(windowSpec{title: "a", rgb: red})
+			open(windowSpec{title: "f", rgb: blue, w: 100, h: 100, fixed: true})
+			// To the bottom right corner, where the bar of a smaller monitor could be.
+			c.altDrag(btnLeft, outputW+outputW/2, outputH/2, 2*outputW-60, outputH-60, 2*outputW, outputH)
+			there := colours(
+				probe{name: "left monitor", x: 0.25, y: 0.5, rgb: black},
+				probe{name: "a", x: 0.625, y: 0.5, rgb: red},
+				probe{name: "b", x: 0.875, y: 0.5, rgb: green},
+				probe{name: "f", x: 0.975, y: 0.92, rgb: blue},
+			)
+			s.expect("windows on the right monitor", there)
+			s.streamctl("focus", "next")
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+
+			c.enableOutputs(left)
+			s.expectOutputs(left)
+			s.expectState("all on the shown tag", occupied(left, 1))
+			// What happens to a window here doesn't change its place there.
+			c.altDrag(btnLeft, outputW-60, outputH-60, 200, 200, outputW, outputH)
+			s.expect("f moved", colours(probe{name: "f", x: 200.0 / outputW, y: 200.0 / outputH, rgb: blue}))
+			s.focusTitle("stays")
+			s.streamctl("tag", "2")
+			s.focusTitle("b")
+			c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+			if restart {
+				s.stopSwm()
+				s.startSwm()
+				s.expectState("b still focused", focusedTitle(left, "b"))
+			}
+
+			c.enableOutputs(left, right)
+			s.expectOutputs(left, right)
+			s.expect("windows back on the right monitor", there)
+			s.expectState("the hidden one on its tag", occupied(right, 1, 5))
+			s.expectState("the one the user moved where it was put", occupied(left, 2))
+			s.expectFocusedOutput(right)
+			c.await("b lost the keyboard on the way", func() bool { return kb.focus == b.surface })
+		})
+	}
+}
+
+// Monitors that drop out one at a time, and return one at a time, leave
+// everything as it was too.
+func TestMonitorsDropOutInTurn(t *testing.T) {
+	for _, first := range []string{left, right} {
+		t.Run(first+" returns first", func(t *testing.T) {
+			s, c := startTwoMonitors(t, left)
+			c.openWindow("a", red)
+			s.expect("a", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+			s.streamctl("focus-mon", "next")
+			s.streamctl("view", "3")
+			c.openWindow("b", green)
+			s.expect("b", colours(probe{name: "b", x: 0.75, y: 0.5, rgb: green}))
+
+			c.enableOutputs(left)
+			s.expectOutputs(left)
+			c.enableOutputs()
+			s.expectOutputs()
+			c.enableOutputs(first)
+			s.expectOutputs(first)
+			c.enableOutputs(left, right)
+			s.expectOutputs(left, right)
+			s.expect("each on its own monitor", colours(
+				probe{name: "a", x: 0.25, y: 0.5, rgb: red},
+				probe{name: "b", x: 0.75, y: 0.5, rgb: green},
+			))
+			s.expectState("b on its tag", occupied(right, 3))
+			s.expectState("b focused", focusedTitle(right, "b"))
+			s.expectFocusedOutput(right)
 		})
 	}
 }
