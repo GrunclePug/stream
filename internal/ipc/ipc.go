@@ -82,7 +82,7 @@ type Server struct {
 	mu       sync.Mutex
 	closed   bool
 	inbox    []Request
-	watchers map[chan []byte]struct{}
+	watchers map[chan []byte]net.Conn
 	state    []byte // the last state published, for new watchers
 
 	wg sync.WaitGroup
@@ -101,7 +101,7 @@ func Listen(path string, poke func()) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{ln: ln, path: path, poke: poke, watchers: map[chan []byte]struct{}{}}, nil
+	return &Server{ln: ln, path: path, poke: poke, watchers: map[chan []byte]net.Conn{}}, nil
 }
 
 // Serve accepts clients until Close.
@@ -130,8 +130,7 @@ func (s *Server) Close() {
 	s.mu.Lock()
 	s.closed = true
 	for ch := range s.watchers {
-		close(ch)
-		delete(s.watchers, ch)
+		s.drop(ch)
 	}
 	// Commands nobody will run get an answer, so their clients return.
 	for _, r := range s.inbox {
@@ -164,11 +163,19 @@ func (s *Server) Publish(state []byte) {
 	for ch := range s.watchers {
 		select {
 		case ch <- state:
-		default: // too far behind: drop it
-			close(ch)
-			delete(s.watchers, ch)
+		default: // too far behind
+			s.drop(ch)
 		}
 	}
+}
+
+// drop disconnects a watcher. Closing its connection also ends a write to a
+// client that stopped reading, which would block for as long as the client
+// lives, and Close with it. s.mu is held.
+func (s *Server) drop(ch chan []byte) {
+	s.watchers[ch].Close()
+	close(ch)
+	delete(s.watchers, ch)
 }
 
 func (s *Server) handle(c net.Conn) {
@@ -214,7 +221,7 @@ func (s *Server) watch(c net.Conn) {
 	if s.state != nil {
 		ch <- s.state
 	}
-	s.watchers[ch] = struct{}{}
+	s.watchers[ch] = c
 	s.mu.Unlock()
 
 	// The client sends nothing more; a read returning means it went away.
@@ -227,8 +234,7 @@ func (s *Server) watch(c net.Conn) {
 	defer func() {
 		s.mu.Lock()
 		if _, ok := s.watchers[ch]; ok {
-			close(ch)
-			delete(s.watchers, ch)
+			s.drop(ch)
 		}
 		s.mu.Unlock()
 		c.Close()

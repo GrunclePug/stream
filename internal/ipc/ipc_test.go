@@ -2,9 +2,12 @@ package ipc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -186,5 +189,52 @@ func TestWait(t *testing.T) {
 	}
 	if err := Wait(context.Background(), filepath.Join(t.TempDir(), "none.sock"), func() bool { return false }); err == nil {
 		t.Error("no error once the session is gone")
+	}
+}
+
+// A watcher that stops reading, such as a suspended streamctl watch, must not
+// keep swm from exiting.
+func TestCloseWithStalledWatcher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "swm.sock")
+	s, err := Listen(path, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Serve()
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := fmt.Fprintln(c, Watch); err != nil {
+		t.Fatal(err)
+	}
+	// Publish until the watcher has filled its socket and fallen too far
+	// behind.
+	state := bytes.Repeat([]byte("x"), 1<<16)
+	watching := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.watchers) > 0
+	}
+	for deadline := time.Now().Add(5 * time.Second); !watching(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no watcher")
+		}
+	}
+	for i := 0; watching(); i++ {
+		if i > 10*watchBuffer {
+			t.Fatal("the stalled watcher was never dropped")
+		}
+		s.Publish(append(state, byte('0'+i%10)))
+		time.Sleep(time.Millisecond)
+	}
+
+	done := make(chan struct{})
+	go func() { s.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
 	}
 }
