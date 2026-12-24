@@ -338,7 +338,7 @@ func (o *Output) place(w *Window) {
 	switch {
 	case w.float.W == 0:
 		within := o.usable
-		if p := w.parent; p != nil && p.output == o && p.visible() && !p.fullscreen {
+		if p := w.parent; p != nil && p.output == o && p.visible() && !p.fullscreen && (p.tiled || p.float.W > 0) {
 			within = p.box()
 		}
 		w.float = layout.Rect{

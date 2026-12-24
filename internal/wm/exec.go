@@ -289,6 +289,7 @@ func (wm *WM) sendToOutput(w *Window, m *Output, translate bool) {
 	from := w.output.area
 	w.output.detach(w)
 	m.attach(w)
+	wm.raise(w) // it's the one focused there next
 	if translate {
 		w.shiftFloat(from, m.area)
 		w.keepInside(m.usable)

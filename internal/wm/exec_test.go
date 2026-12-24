@@ -422,3 +422,17 @@ func TestRestack(t *testing.T) {
 		})
 	}
 }
+
+// An X11 program can open a floating window and a dialog of it at once. The
+// dialog is placed first, and belongs in the middle too.
+func TestPlaceDialogBeforeParent(t *testing.T) {
+	wm := &WM{log: slog.New(slog.DiscardHandler)}
+	o := &Output{wm: wm, tagset: [2]uint32{1, 1}, usable: layout.Rect{W: 1280, H: 720}}
+	parent := &Window{wm: wm, output: o, tags: 1, floating: true, width: 600, height: 400}
+	dialog := &Window{wm: wm, output: o, tags: 1, floating: true, width: 300, height: 200, parent: parent}
+	o.place(dialog)
+	o.place(parent)
+	if want := (layout.Rect{X: 490, Y: 260, W: 300, H: 200}); dialog.float != want {
+		t.Errorf("dialog at %v, want %v", dialog.float, want)
+	}
+}

@@ -286,3 +286,20 @@ func TestUnplugKeepsFocusedOnTop(t *testing.T) {
 	s.expectState("a still focused", focusedTitle(left, "a"))
 	s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
 }
+
+// A floating window sent to another monitor lands on top of the floating ones
+// there, since it's the one focused next.
+func TestSendToFloatingWindows(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	c.open(windowSpec{title: "a", rgb: red, w: 300, h: 200, fixed: true})
+	s.expect("a on the left monitor", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+	s.streamctl("focus-mon", "next")
+	c.open(windowSpec{title: "b", rgb: green, w: 300, h: 200, fixed: true})
+	s.expect("b on the right monitor", colours(probe{name: "b", x: 0.75, y: 0.5, rgb: green}))
+
+	s.streamctl("focus-mon", "next")
+	s.streamctl("tag-mon", "next")
+	s.streamctl("focus-mon", "next")
+	s.expectState("a focused", focusedTitle(right, "a"))
+	s.expect("a on top", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
+}
