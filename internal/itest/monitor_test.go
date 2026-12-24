@@ -25,14 +25,21 @@ func startTwoMonitors(t *testing.T, focused string) (*session, *client) {
 }
 
 // pointAt moves the pointer onto an empty part of one of two monitors, which
-// focuses it. It keeps moving, as a hand does: right after the monitors changed,
-// swm takes motion for river's.
+// focuses it.
 func (s *session) pointAt(c *client, name string) {
 	s.t.Helper()
 	x := outputW / 2
 	if name == right {
 		x += outputW
 	}
+	s.pointAcross(c, name, x, outputH-10, 2)
+}
+
+// pointAcross moves the pointer to a point across several monitors, on the one
+// named. It keeps moving, as a hand does: right after the monitors changed, swm
+// takes motion for river's.
+func (s *session) pointAcross(c *client, name string, x, y, monitors int) {
+	s.t.Helper()
 	moved := false
 	s.expectState("focus on "+name, func(st wmState) error {
 		if moved && st.output(name).Focused {
@@ -40,7 +47,7 @@ func (s *session) pointAt(c *client, name string) {
 		}
 		moved = true
 		x ^= 1
-		c.movePointer(x, outputH-10, 2*outputW, outputH)
+		c.movePointer(x, y, monitors*outputW, outputH)
 		s.streamctl("mode", "normal") // motion over nothing starts no manage sequence
 		return fmt.Errorf("%s is not focused", name)
 	})
@@ -721,6 +728,30 @@ func TestUnplugUnderPointer(t *testing.T) {
 	}
 }
 
+// It doesn't with the next command either, however much later that comes.
+func TestUnplugUnderStillPointer(t *testing.T) {
+	s := startSessionOn(t, config, 3)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	c.enableOutputs(left, right, "HEADLESS-3")
+	s.expectOutputs(left, right, "HEADLESS-3")
+	s.pointAcross(c, "HEADLESS-3", 5*outputW/2, outputH/2, 3)
+	b := c.open(windowSpec{title: "b", rgb: green, w: 300, h: 200, fixed: true})
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	s.pointAcross(c, right, 2*outputW-5, outputH/2, 3)
+	s.streamctl("focus-mon", "prev")
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+
+	c.enableOutputs(left, "HEADLESS-3") // the pointer goes onto b
+	time.Sleep(450 * time.Millisecond)
+	for range 2 {
+		s.streamctl("mode", "normal")
+	}
+	s.expectFocusedOutput(left)
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+}
+
 // The window a monitor that returns had focused last is on top there, whatever
 // was used while its windows were on the other one.
 func TestReplugKeepsFocusedOnTop(t *testing.T) {
@@ -750,9 +781,17 @@ func TestReplugKeepsFocusedOnTop(t *testing.T) {
 // A window that opens behind a fullscreen one from an unplugged monitor is next
 // when that goes home, else the one that had the keyboard first.
 func TestReplugThenNext(t *testing.T) {
-	for i := range 4 {
-		opens, restart := i&1 != 0, i&2 != 0
-		t.Run(fmt.Sprintf("another opens %v, restart %v", opens, restart), func(t *testing.T) {
+	for _, tt := range []struct {
+		name                      string
+		opens, restart, meanwhile bool
+	}{
+		{name: "none opens"},
+		{name: "none opens, restart", restart: true},
+		{name: "one opens", opens: true},
+		{name: "one opens, restart", opens: true, restart: true},
+		{name: "one opens during a restart", opens: true, restart: true, meanwhile: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			s, c := startTwoMonitors(t, right)
 			kb := c.watchKeyboard()
 			f := c.openWindow("f", green)
@@ -764,20 +803,164 @@ func TestReplugThenNext(t *testing.T) {
 			c.enableOutputs(left)
 			s.expectOutputs(left)
 			s.expect("f covers a", covers("f", green, 0, 1))
-			if opens {
-				next = c.openWindow("b", blue)
-				c.await("b did not open", func() bool { return next.curW > 0 })
-			}
-			if restart {
+			if tt.meanwhile {
 				s.stopSwm()
+			}
+			if tt.opens {
+				next = c.openWindow("b", blue)
+			}
+			if tt.restart && !tt.meanwhile {
+				c.await("b did not open", func() bool { return next.curW > 0 })
+				s.stopSwm()
+			}
+			if tt.restart {
 				s.startSwm()
 			}
+			c.await("b did not open", func() bool { return next.curW > 0 })
 			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
 
 			c.enableOutputs(left, right)
 			s.expectOutputs(left, right)
 			s.expect("f back on the right", covers("f", green, 0.5, 1))
 			c.await("the next one did not get the keyboard", func() bool { return kb.focus == next.surface })
+		})
+	}
+}
+
+// A window that was used while its monitor was unplugged gets the keyboard back
+// there from a fullscreen one, also if the monitor returns while swm restarts.
+func TestReplugGivesKeyboardBack(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart %v", restart), func(t *testing.T) {
+			s, c := startTwoMonitors(t, right)
+			kb := c.watchKeyboard()
+			open := func(title string, rgb uint32) *window {
+				t.Helper()
+				w := c.openWindow(title, rgb)
+				c.await(title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+				return w
+			}
+			a := open("a", red)
+			open("b", blue)
+			s.streamctl("focus-mon", "next")
+			f := open("f", green)
+			c.enableOutputs(left)
+			s.expectOutputs(left)
+			s.focusTitle("a")
+			f.askFullscreen("")
+			s.expect("f covers a", covers("f", green, 0, 1))
+			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+
+			if restart {
+				s.stopSwm()
+			}
+			c.enableOutputs(left, right)
+			if restart {
+				s.startSwm()
+			}
+			s.expectOutputs(left, right)
+			s.expect("f covers the left monitor", covers("f", green, 0, 0.5))
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+			s.expectFocusedOutput(right)
+		})
+	}
+}
+
+// The keyboard also finds its way back past fullscreen windows of both monitors,
+// which show while they share one.
+func TestReplugPastFullscreen(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	kb := c.watchKeyboard()
+	open := func(title string, rgb uint32) *window {
+		t.Helper()
+		w := c.openWindow(title, rgb)
+		c.await(title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+		return w
+	}
+	open("f", green)
+	s.streamctl("toggle-fullscreen")
+	s.streamctl("view", "2")
+	s.streamctl("focus-mon", "next")
+	open("g", blue)
+	s.streamctl("toggle-fullscreen")
+	s.streamctl("view", "3")
+	a := open("a", red)
+
+	for _, names := range [][]string{{left}, {}, {right}, {left, right}} {
+		c.enableOutputs(names...)
+		s.expectOutputs(names...)
+	}
+	s.expect("a back on the left", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}, probe{name: "right", x: 0.75, y: 0.5, rgb: black}))
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+}
+
+// Nor does a window that waited behind a fullscreen one on a hidden tag, and
+// needn't any more, come before the one with the keyboard.
+func TestReplugPastClosedFullscreen(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	kb := c.watchKeyboard()
+	open := func(title string, rgb uint32) *window {
+		t.Helper()
+		w := c.openWindow(title, rgb)
+		c.await(title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+		return w
+	}
+	open("g", blue)
+	s.streamctl("toggle-fullscreen")
+	s.streamctl("view", "2")
+	s.streamctl("focus-mon", "next")
+	f := open("f", blue)
+	s.streamctl("toggle-fullscreen")
+	b := c.openWindow("b", green)
+	c.await("b did not open", func() bool { return b.curW > 0 })
+	s.streamctl("view", "2")
+	f.close()
+	a := open("a", red)
+
+	for _, names := range [][]string{{right}, {left}, {left, right}} {
+		c.enableOutputs(names...)
+		s.expectOutputs(names...)
+	}
+	s.expect("a back on the right", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}, probe{name: "left", x: 0.25, y: 0.5, rgb: black}))
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+}
+
+// Of two fullscreen windows, the one that showed still does when their monitor
+// returns, also if that went while swm restarted.
+func TestReplugTwoFullscreen(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart %v", restart), func(t *testing.T) {
+			s, c := startTwoMonitors(t, right)
+			kb := c.watchKeyboard()
+			open := func(title string, rgb uint32) *window {
+				t.Helper()
+				w := c.openWindow(title, rgb)
+				c.await(title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+				return w
+			}
+			f := open("f", green)
+			behind := open("behind", blue)
+			s.streamctl("focus", "next")
+			c.await("f did not get the keyboard back", func() bool { return kb.focus == f.surface })
+			s.streamctl("toggle-fullscreen")
+			behind.askFullscreen("")
+			s.streamctl("focus-mon", "next")
+			a := open("a", red)
+			s.expect("f shows", covers("f", green, 0.5, 1))
+
+			if restart {
+				s.stopSwm()
+			}
+			c.enableOutputs(left)
+			if restart {
+				s.startSwm()
+			}
+			s.expectOutputs(left)
+			s.expect("f covers a", covers("f", green, 0, 1))
+			c.enableOutputs(left, right)
+			s.expectOutputs(left, right)
+			s.expect("f shows again", covers("f", green, 0.5, 1))
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
 		})
 	}
 }

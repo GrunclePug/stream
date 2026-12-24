@@ -174,7 +174,9 @@ func (s *Seat) ensureOutput() {
 // window shows, that is the one, so what is typed never goes to a window that
 // can't be seen.
 func (s *Seat) ensureFocus() {
-	if y := s.yielded; y != nil && y.visible() && y.output.covering() == nil {
+	if y := s.yielded; y != nil && y.fullscreen {
+		s.yielded = nil // it covers its monitor itself now
+	} else if y != nil && y.visible() && y.output.covering() == nil {
 		s.focusRaise(y.output.lastFocused()) // y, or one that opened since
 	}
 	w := s.focused
@@ -191,7 +193,13 @@ func (s *Seat) ensureFocus() {
 		s.focusRaise(f)
 		s.yielded = w
 	} else if w != s.focused || w != last {
+		y := s.yielded
 		s.focusRaise(w)
+		if f != nil && y != nil && y.visible() {
+			s.yielded = y // another fullscreen window covers it now
+		}
+	} else if w != nil {
+		w.output.touch(w) // one that opened on a hidden tag isn't next
 	}
 }
 
@@ -202,9 +210,16 @@ func (s *Seat) focusOutput(o *Output) {
 }
 
 // relayWait is how long pointer motion means nothing after an output went away
-// or moved. river moves the pointer along then, in steps that it reports before
-// or after the change itself.
+// or moved. river moves the pointer along then, in steps before or after the
+// change itself, and reports them with the next manage sequence. One is asked
+// for when the wait is over, and is the last one to ignore it.
 const relayWait = 300 * time.Millisecond
+
+// noteRelaid starts that wait.
+func (wm *WM) noteRelaid() {
+	wm.relaid = time.Now()
+	time.AfterFunc(relayWait, wm.poke)
+}
 
 // manageInput turns pointer events into focus changes. As in dwm, focus
 // follows the pointer only when it moves onto another window, and not when one
@@ -217,7 +232,7 @@ func (s *Seat) manageInput() {
 	locked := s.locked || s.wm.locked
 	s.locked = s.wm.locked
 	// Nor does river moving it when an output went away.
-	relaid := time.Since(s.wm.relaid) < relayWait
+	relaid := !s.wm.relaid.IsZero()
 
 	if w := s.interacted; w != nil && w.output != nil && !locked {
 		s.focusRaise(w)

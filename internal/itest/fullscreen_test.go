@@ -3,6 +3,7 @@
 package itest
 
 import (
+	"fmt"
 	"image"
 	"testing"
 	"time"
@@ -126,26 +127,63 @@ func TestBehindFullscreenRestart(t *testing.T) {
 	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
 }
 
-// So it is with one that was there before, which had the keyboard first.
-func TestBehindFullscreenRestartWithTwo(t *testing.T) {
-	s := startSession(t, config)
-	c := s.connect()
-	kb := c.watchKeyboard()
-	a := c.openWindow("a", red)
-	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
-	b := c.openWindow("b", green)
-	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
-	a.askFullscreen("")
-	s.expect("a fullscreen", covers("a", red, 0, 1))
-	d := c.openWindow("d", blue)
-	c.await("d did not open", func() bool { return d.curW > 0 })
-	s.stopSwm()
-	s.startSwm()
-	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
-	a.leaveFullscreen()
-	c.await("d did not get the keyboard", func() bool { return kb.focus == d.surface })
-	d.close()
-	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+// So it is with one that was there before, which had the keyboard first and gets
+// it after that one, also if the monitor goes instead, as on a VT switch, or
+// fullscreen ends in the meantime.
+func TestBehindFullscreenInTurn(t *testing.T) {
+	for i := range 8 {
+		opens, vt, ends := i&1 != 0, i&2 != 0, i&4 != 0
+		t.Run(fmt.Sprintf("another opens %v, VT switch %v, fullscreen ends %v", opens, vt, ends), func(t *testing.T) {
+			s := startSession(t, config)
+			c := s.connect()
+			kb := c.watchKeyboard()
+			has := func(w *window) {
+				t.Helper()
+				c.await(w.title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
+			}
+			b := c.openWindow("b", green)
+			has(b)
+			a := c.openWindow("a", red)
+			has(a)
+			s.streamctl("focus", "next")
+			has(b)
+			a.askFullscreen("")
+			s.expect("a fullscreen", covers("a", red, 0, 1))
+			has(a)
+			next := b
+			if opens {
+				next = c.openWindow("d", blue)
+				c.await("d did not open", func() bool { return next.curW > 0 })
+			}
+
+			if vt {
+				c.enableOutputs()
+				s.expectOutputs()
+			} else {
+				s.stopSwm()
+			}
+			if ends {
+				a.leaveFullscreen()
+			}
+			if vt {
+				c.enableOutputs(left)
+				s.expectOutputs(left)
+			} else {
+				s.startSwm()
+			}
+			if !ends {
+				s.streamctl("mode", "normal")
+				s.expect("a still fullscreen", covers("a", red, 0, 1))
+				has(a)
+				a.leaveFullscreen()
+			}
+			has(next)
+			if opens {
+				next.close()
+				has(b)
+			}
+		})
+	}
 }
 
 // A window that goes fullscreen by itself gets the keyboard along with the
@@ -163,6 +201,29 @@ func TestFullscreenTakesKeyboard(t *testing.T) {
 	s.expect("b fullscreen", covers("b", green, 0, 1))
 	c.await("b did not get the keyboard along with the screen", func() bool { return kb.focus == b.surface })
 	b.leaveFullscreen()
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+}
+
+// So does the one that gave it up, when it goes fullscreen in turn.
+func TestFullscreenInTurn(t *testing.T) {
+	s, c, kb, a := startFullscreen(t, config)
+	a.leaveFullscreen()
+	b := c.openWindow("b", green)
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	a.askFullscreen("")
+	s.expect("a covers b", covers("a", red, 0, 1))
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	b.askFullscreen("")
+	s.expect("b covers a", covers("b", green, 0, 1))
+	c.await("b did not get the keyboard back", func() bool { return kb.focus == b.surface })
+
+	s.stopSwm()
+	s.startSwm()
+	s.streamctl("mode", "normal")
+	s.expect("b still covers a", covers("b", green, 0, 1))
+	c.await("b lost the keyboard", func() bool { return kb.focus == b.surface })
+	b.leaveFullscreen()
+	s.expect("a shows again", covers("a", red, 0, 1))
 	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
 }
 

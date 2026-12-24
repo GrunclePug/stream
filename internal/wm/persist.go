@@ -170,25 +170,32 @@ func (wm *WM) awaitingNames() bool {
 
 // finishRestore puts the layout and focus order of outputs that got
 // restored windows back as saved, with windows that are new to swm first and
-// those of a monitor that is gone last, and focuses the window that had focus.
+// those of a monitor that is gone last. The window that had the focus gets it.
 func (wm *WM) finishRestore() {
 	p := &wm.persist
-	moved := p.moved
+	if p.focus != "" && len(wm.outputs) > 0 && !wm.awaitingNames() {
+		if s := wm.primarySeat(); s != nil {
+			if w := wm.visibleWindow(p.focus); w != nil {
+				s.focused, s.yielded, s.output = w, wm.visibleWindow(p.yielded), w.output
+			}
+		}
+		p.focus, p.yielded = "", ""
+	}
 	for _, o := range p.reorder {
 		so := p.outputs[o.name]
 		if so == nil {
 			so = new(state.Output) // a monitor that wasn't there before
 		}
-		sortBy(o.clients, so.Clients)
-		sortBy(o.focusOrder, so.FocusOrder)
+		p.sort(o.clients, so, func(so *state.Output) []string { return so.Clients })
+		p.sort(o.focusOrder, so, func(so *state.Output) []string { return so.FocusOrder })
 		for _, s := range wm.seats {
-			for _, w := range []*Window{s.yielded, s.focused} {
+			for _, w := range []*Window{s.focused, s.yielded} {
 				if w != nil && w.output == o {
 					o.touch(w) // it may have been focused since
 				}
 			}
 		}
-		if moved {
+		if p.moved {
 			o.raiseLast()
 		}
 	}
@@ -198,21 +205,6 @@ func (wm *WM) finishRestore() {
 			w.parkedOn = ""
 		}
 	}
-
-	if p.focus == "" || len(wm.outputs) == 0 || wm.awaitingNames() {
-		return
-	}
-	if s := wm.primarySeat(); s != nil {
-		if w := wm.visibleWindow(p.focus); w != nil {
-			if moved {
-				s.focusRaise(w)
-			} else {
-				s.focus(w)
-			}
-			s.yielded = wm.visibleWindow(p.yielded)
-		}
-	}
-	p.focus, p.yielded = "", ""
 }
 
 // visibleWindow returns the window with the given identifier, if it shows.
@@ -225,14 +217,18 @@ func (wm *WM) visibleWindow(id string) *Window {
 	return nil
 }
 
-// sortBy orders ws by where their identifiers are in order; windows not in
-// it go first, and those whose own monitor is gone last, in the order they had.
-func sortBy(ws []*Window, order []string) {
+// sort orders ws by where their identifiers are in so's order; windows not in it
+// go first, and those whose own monitor is gone last, in the order they had there.
+func (p *persist) sort(ws []*Window, so *state.Output, order func(*state.Output) []string) {
 	place := func(w *Window) int {
-		if w.parkedOn != "" {
-			return len(order)
+		if w.parkedOn == "" {
+			return slices.Index(order(so), w.id)
 		}
-		return slices.Index(order, w.id)
+		last := len(order(so))
+		if gone := p.outputs[w.parkedOn]; gone != nil {
+			last += 1 + slices.Index(order(gone), w.id)
+		}
+		return last
 	}
 	slices.SortStableFunc(ws, func(a, b *Window) int { return place(a) - place(b) })
 }

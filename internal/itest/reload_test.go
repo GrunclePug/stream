@@ -138,3 +138,24 @@ func TestReloadFloatingLayout(t *testing.T) {
 	s.expect("a on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
 	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
 }
+
+// Where the layout was changed by hand, a new one restacks nothing.
+func TestReloadKeepsStacking(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	kb := c.watchKeyboard()
+	s.streamctl("layout", "floating")
+	a := c.open(windowSpec{title: "a", rgb: red, w: 600, h: 400, fixed: true})
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	b := c.open(windowSpec{title: "b", rgb: green, w: 300, h: 200, fixed: true})
+	c.await("b did not get the keyboard", func() bool { return kb.focus == b.surface })
+	c.movePointer(outputW/2-250, outputH/2, outputW, outputH)
+	c.await("hovering a did not focus it", func() bool { return kb.focus == a.surface })
+	onTop := colours(probe{name: "b", x: 0.5, y: 0.5, rgb: green})
+	s.expect("b still on top", onTop)
+
+	s.reload(config + "layout monocle\n")
+	s.streamctl("mode", "normal")
+	s.expectState("still floating", layoutIs("floating"))
+	s.expect("b on top after the reload", onTop)
+}

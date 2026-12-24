@@ -43,7 +43,8 @@ type Window struct {
 
 	output *Output
 	// While its output is away, with no other to move to, a window waits for
-	// the output called parkedOn, which was at parkedAt.
+	// the output called parkedOn, which was at parkedAt. One that does move keeps
+	// parkedOn until finishRestore has put it in its place.
 	parkedOn string
 	parkedAt layout.Rect
 	// home is where the window was before its output went away, and goes back to

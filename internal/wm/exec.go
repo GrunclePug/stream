@@ -372,6 +372,7 @@ func (wm *WM) reload() error {
 func (wm *WM) followDefaults(old config.Config) {
 	cfg := wm.cfg
 	for _, o := range wm.outputs {
+		kind := o.params().Kind
 		follow(&o.gap, old.Gap, cfg.Gap)
 		for i := range o.pertag {
 			t := &o.pertag[i]
@@ -380,7 +381,7 @@ func (wm *WM) followDefaults(old config.Config) {
 			follow(&t.nmaster, old.NMaster, cfg.NMaster)
 			follow(&t.mfact, old.MFact, cfg.MFact)
 		}
-		if cfg.Layout != old.Layout {
+		if o.params().Kind != kind {
 			o.raiseLast() // the floating layout has it on top
 		}
 	}

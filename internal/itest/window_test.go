@@ -123,6 +123,21 @@ func TestOpenOnHiddenTag(t *testing.T) {
 	s.expect("window tiled", colours(probe{name: "a", x: 0.02, y: 0.5, rgb: red}))
 }
 
+// Showing that tag as well leaves the keyboard where it was.
+func TestOpenOnHiddenTagThenShow(t *testing.T) {
+	s := startSession(t, config+"rule -title b tag 2\n")
+	c := s.connect()
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	c.openWindow("b", green)
+	s.expectState("b on tag 2", occupied(left, 1, 2))
+	s.streamctl("toggle-view", "2")
+	s.expect("b shows", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+	s.expectState("a still focused", focusedTitle(left, "a"))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+}
+
 // Resizing a floating window from its top left corner leaves the bottom right
 // one where it was, also when the window rounds its size.
 func TestResizeKeepsCorner(t *testing.T) {

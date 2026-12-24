@@ -55,7 +55,8 @@ type WM struct {
 
 	ipc *ipc.Server // nil when the socket couldn't be made
 
-	// relaid is when an output last went away or moved in the layout.
+	// relaid is when an output last went away or moved in the layout, or zero
+	// once the pointer motion that came with it is over (see relayWait).
 	relaid time.Time
 
 	// scratchSpawned is when each scratchpad's command was last started,
@@ -365,14 +366,21 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 	for _, s := range wm.seats {
 		s.manageInput()
 	}
+	if time.Since(wm.relaid) >= relayWait {
+		wm.relaid = time.Time{}
+	}
 	for _, w := range wm.windows {
 		if w.new {
 			wm.manageNew(w)
 		}
-		w.manageRequests()
 	}
 	wm.sendHome()
 	wm.finishRestore()
+	// What programs asked for while swm or the monitors were away comes once
+	// all is as it was before.
+	for _, w := range wm.windows {
+		w.manageRequests()
+	}
 	for _, s := range wm.seats {
 		s.ensureFocus() // commands act on the focused window
 		s.runBindings()
@@ -492,8 +500,8 @@ func (wm *WM) manageNew(w *Window) {
 	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
 		if !w.waiting {
 			s.focus(w)
+			wm.persist.focus, wm.persist.yielded = "", "" // also if it opened while swm restarted
 		}
-		wm.persist.focus, wm.persist.yielded = "", "" // also if it opened while swm restarted
 	}
 }
 
@@ -541,9 +549,7 @@ func (wm *WM) adoptParked() {
 			wm.persist.reorderLater(m)
 			w.parkedOn = ""
 		} else {
-			w.leaveHome(w.parkedOn)
-			wm.focusedOutput().takeIn(w, w.parkedAt) // finishRestore puts it last
-			wm.persist.moved = true
+			wm.focusedOutput().takeIn(w, w.parkedOn, w.parkedAt)
 		}
 	}
 	wm.parked = nil
@@ -589,22 +595,20 @@ func (wm *WM) sendHome() {
 	}
 }
 
-// takeIn adds a window whose output, which was at from, went away. It shows,
-// unless it's a scratchpad that is put away.
-func (o *Output) takeIn(w *Window, from layout.Rect) {
+// takeIn adds a window from the output called name, which was at from and went
+// away. It shows, unless it's a scratchpad that is put away. finishRestore puts it
+// after the windows that are here.
+func (o *Output) takeIn(w *Window, name string, from layout.Rect) {
+	w.leaveHome(name)
 	tags := o.tags()
 	if w.tags == 0 {
 		tags = 0
 	}
 	o.attachBottom(w, tags)
-	for _, s := range o.wm.seats {
-		if s.focused == w {
-			o.touch(w) // it shows if another window here is fullscreen too
-		}
-	}
 	w.shiftFloat(from, o.area)
 	w.keepInside(o.usable)
-	o.raiseLast() // not covered by the window that came
+	w.parkedOn, o.wm.persist.moved = name, true
+	o.wm.persist.reorderLater(o)
 }
 
 func (wm *WM) reapWindows() {
@@ -641,7 +645,7 @@ func (wm *WM) reapOutputs() {
 	})
 	for _, o := range gone {
 		wm.log.Debug("output removed", "name", o.name)
-		wm.relaid = time.Now()
+		wm.noteRelaid()
 		var fallback *Output
 		if len(wm.outputs) > 0 && !wm.awaitingNames() {
 			fallback = wm.outputs[0]
@@ -649,8 +653,7 @@ func (wm *WM) reapOutputs() {
 		for _, w := range o.clients {
 			w.output = nil
 			if fallback != nil {
-				w.leaveHome(o.name)
-				fallback.takeIn(w, o.area)
+				fallback.takeIn(w, o.name, o.area)
 			} else {
 				// No other output, or one that just came and gets its tags
 				// with its name: the windows wait for this one, as on a VT
