@@ -3,6 +3,7 @@ package wm
 import (
 	"log/slog"
 	"math"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -455,6 +456,27 @@ func TestDroppedScratchpadComesBack(t *testing.T) {
 		if dropped.tags != 0b10 || putAway.tags != 0 {
 			t.Errorf("on %s: dropped one on tags %#b, put away one on %#b", name, dropped.tags, putAway.tags)
 		}
+	}
+}
+
+// A reload also changes the values of a monitor that is unplugged, for when it
+// returns, except those the user changed.
+func TestFollowDefaultsUnplugged(t *testing.T) {
+	old, now := config.Default(), config.Default()
+	now.Gap, now.Layout, now.NMaster, now.MFact = old.Gap+5, layout.Monocle, old.NMaster+1, old.MFact+0.1
+	tile, monocle, floating := layout.Tile.String(), layout.Monocle.String(), layout.Floating.String()
+	so := &state.Output{Gap: old.Gap, Tags: []state.Tag{
+		{Layouts: [2]string{tile, tile}, NMaster: old.NMaster, MFact: old.MFact},
+		{Layouts: [2]string{tile, floating}, NMaster: old.NMaster + 3, MFact: 0.3},
+	}}
+	wm := &WM{cfg: now, persist: persist{outputs: map[string]*state.Output{"DP-1": so}}}
+	wm.followDefaults(old)
+	want := &state.Output{Gap: now.Gap, Tags: []state.Tag{
+		{Layouts: [2]string{monocle, monocle}, NMaster: now.NMaster, MFact: now.MFact},
+		{Layouts: [2]string{monocle, floating}, NMaster: old.NMaster + 3, MFact: 0.3},
+	}}
+	if !reflect.DeepEqual(so, want) {
+		t.Errorf("got %+v, want %+v", so, want)
 	}
 }
 

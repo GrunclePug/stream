@@ -342,8 +342,8 @@ func (wm *WM) spawn(cmdline string) {
 }
 
 // reload reads the config file again. A broken file changes nothing: the
-// config in use stays, and the errors are logged. Runtime state such as
-// each tag's layout keeps its current values.
+// config in use stays, and the errors are logged. Layout values changed at
+// runtime keep their current values.
 func (wm *WM) reload() error {
 	cfg, err := config.Load(wm.cfgPath)
 	wm.cfgErrors = errorLines(err)
@@ -352,25 +352,79 @@ func (wm *WM) reload() error {
 		wm.log.Warn("config not reloaded", "path", wm.cfgPath)
 		return err
 	}
+	old := wm.cfg
 	wm.cfg = cfg
 	wm.cfgGen++
 	logConfigWarnings(wm.log, cfg)
-	// A window whose scratchpad is gone becomes an ordinary window, shown
-	// if it was hidden.
-	for _, w := range wm.windows {
-		if _, ok := cfg.Scratchpad(w.scratch); w.scratch != "" && !ok {
-			w.scratch = ""
-			if w.tags == 0 && w.output != nil {
-				w.tags = w.output.tags()
-			}
-		}
-	}
+	wm.followDefaults(old)
+	wm.updateScratchpads(old)
 	if !wm.hasMode(wm.mode) {
 		wm.mode = config.NormalMode
 	}
 	wm.applyInput()
 	wm.log.Info("config reloaded", "path", wm.cfgPath)
 	return nil
+}
+
+// followDefaults gives every layout value that still equals the old config's the
+// new config's, also on the monitors that are unplugged. The others were changed
+// by hand, and stay.
+func (wm *WM) followDefaults(old config.Config) {
+	cfg := wm.cfg
+	for _, o := range wm.outputs {
+		follow(&o.gap, old.Gap, cfg.Gap)
+		for i := range o.pertag {
+			t := &o.pertag[i]
+			follow(&t.kinds[0], old.Layout, cfg.Layout)
+			follow(&t.kinds[1], old.Layout, cfg.Layout)
+			follow(&t.nmaster, old.NMaster, cfg.NMaster)
+			follow(&t.mfact, old.MFact, cfg.MFact)
+		}
+	}
+	for _, so := range wm.persist.outputs {
+		follow(&so.Gap, old.Gap, cfg.Gap)
+		for i := range so.Tags {
+			t := &so.Tags[i]
+			follow(&t.Layouts[0], old.Layout.String(), cfg.Layout.String())
+			follow(&t.Layouts[1], old.Layout.String(), cfg.Layout.String())
+			follow(&t.NMaster, old.NMaster, cfg.NMaster)
+			follow(&t.MFact, old.MFact, cfg.MFact)
+		}
+	}
+}
+
+func follow[T comparable](v *T, old, now T) {
+	if *v == old {
+		*v = now
+	}
+}
+
+// updateScratchpads matches the windows with the new config's scratchpads. One
+// whose scratchpad is gone becomes an ordinary window, shown if it was hidden.
+// A scratchpad the old config didn't have takes the first open window with its
+// app-id, and leaves it where it is.
+func (wm *WM) updateScratchpads(old config.Config) {
+	for _, w := range wm.windows {
+		if w.scratch != "" && !wm.hasScratchpad(w.scratch) {
+			w.scratch = ""
+		}
+	}
+	for _, sp := range wm.cfg.Scratchpads {
+		if was, ok := old.Scratchpad(sp.Name); (ok && was.AppID == sp.AppID) || wm.scratchWindow(sp.Name) != nil {
+			continue
+		}
+		for _, w := range wm.windows {
+			if w.appID == sp.AppID && w.scratch == "" && !w.new {
+				w.scratch = sp.Name
+				break
+			}
+		}
+	}
+	for _, w := range wm.windows {
+		if w.scratch == "" && w.tags == 0 && w.output != nil {
+			w.tags = w.output.tags()
+		}
+	}
 }
 
 func (wm *WM) hasScratchpad(name string) bool {

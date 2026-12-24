@@ -76,4 +76,4 @@ A scratchpad ([syntax](configuration.md#scratchpads)) is a window you call up an
 * **Later presses** hide it, or show it again, over the tags you're viewing on the focused monitor, focused and on top.
 * **Hiding it** gives focus back to the window you were using.
 
-The scratchpad is the first window with its app-id. Close it and the next press starts a new one. Rules don't apply to it.
+The scratchpad is the first window with its app-id, also when you add the scratchpad to the config while its program is open: after a reload, that window stays where it is until you press the key. Close it and the next press starts a new one. Rules don't apply to it.

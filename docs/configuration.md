@@ -187,7 +187,7 @@ Bindings run commands, and so does `streamctl`. Numbers with a sign change the c
 
 ## Reloading
 
-The `reload` command (Mod+Shift+r) reads the file again and applies its settings, bindings, rules, scratchpads and input lines. An option whose input line is gone goes back to the device's default. What you've changed by hand stays: each tag's layout, master size and master count, and each monitor's gap. `reset` and `gap reset` go back to the configured values. A scratchpad that's no longer defined becomes an ordinary window.
+The `reload` command (Mod+Shift+r) reads the file again and applies its settings, bindings, rules, scratchpads and input lines. An option whose input line is gone goes back to the device's default. New values for `layout`, `mfact`, `nmaster` and `gap` apply to every tag and monitor that still has the old one. What you've changed by hand stays: each tag's layout, master size and master count, and each monitor's gap. `reset` and `gap reset` go back to the configured values. A scratchpad that's no longer defined becomes an ordinary window, and a new one takes the first open window with its app-id.
 
 ## Errors and warnings
 

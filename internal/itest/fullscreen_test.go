@@ -227,6 +227,23 @@ func TestFullscreenOnNamedMonitor(t *testing.T) {
 	s.expectFocusedOutput(left)
 }
 
+// A scratchpad that is put away stays away, whatever monitor it names.
+func TestHiddenScratchpadAsksFullscreen(t *testing.T) {
+	s, c := startTwoMonitors(t, left)
+	s.reload(config + scratchpads)
+	one := c.open(windowSpec{title: "one", appID: "one", rgb: blue})
+	s.expect("one", colours(probe{name: "one", x: 0.25, y: 0.5, rgb: blue}))
+	s.streamctl("scratchpad", "one")
+	s.expectState("one put away", occupied(left))
+
+	one.askFullscreen(right)
+	s.streamctl("mode", "normal")
+	s.expectState("one still put away", occupied(right))
+	s.expect("nothing shows", colours(probe{name: "right monitor", x: 0.75, y: 0.5, rgb: black}))
+	s.streamctl("scratchpad", "one")
+	s.expect("one fullscreen where it's called", covers("one", blue, 0, 0.5))
+}
+
 // A window that is just opening opens where the user is, whatever monitor it
 // names: games name the first one.
 func TestOpenFullscreenWhereFocused(t *testing.T) {
