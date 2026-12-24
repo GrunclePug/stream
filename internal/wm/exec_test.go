@@ -2,6 +2,7 @@ package wm
 
 import (
 	"log/slog"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -158,7 +159,7 @@ func TestMFactSteps(t *testing.T) {
 		for range 30 {
 			wm.exec(s, command.Command{Name: "mfact", Args: []string{tt.step}}, nil)
 		}
-		if got := o.lay().mfact; got != tt.want {
+		if got := o.lay().mfact; math.Abs(got-tt.want) > 1e-6 {
 			t.Errorf("steps of %s end at %v, want %v", tt.step, got, tt.want)
 		}
 	}

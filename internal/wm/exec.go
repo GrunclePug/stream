@@ -3,7 +3,6 @@ package wm
 import (
 	"errors"
 	"log/slog"
-	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -71,10 +70,11 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 		t := o.lay()
 		f := parseFloat(arg)
 		if command.Relative(arg) {
-			f = math.Round((f+t.mfact)*1e4) / 1e4 // or steps of 0.05 miss 0.95
+			f += t.mfact
 		}
-		if f >= 0.05 && f <= 0.95 {
-			t.mfact = f
+		const slack = 1e-9 // steps of 0.05 add up to a hair over 0.95
+		if f >= 0.05-slack && f <= 0.95+slack {
+			t.mfact = min(max(f, 0.05), 0.95)
 		}
 	case "nmaster":
 		o.setNMaster(arg)
