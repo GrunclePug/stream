@@ -129,7 +129,7 @@ func (w *Window) setFullscreen(on bool) {
 	}
 	w.fullscreen = on
 	if on {
-		w.settle()
+		w.dragged = 0
 		w.obj.Fullscreen(w.output.obj)
 		w.fullscreenOn = w.output
 		w.obj.InformFullscreen()

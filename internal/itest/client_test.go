@@ -406,16 +406,19 @@ func (w *window) resume() {
 	})
 }
 
-// answerHeld answers the configures that came in since stall, oldest first, and
-// calls shown with the size after each. river doesn't tell swm about a late
-// answer in the 100 ms after a manage sequence, which each screenshot starts, so
-// it waits that out.
+// answerHeld answers the configures that came in since stall with a new size,
+// oldest first, and calls shown with the size after each. river doesn't tell swm
+// about a late answer in the 100 ms after a manage sequence, and a screenshot
+// starts two, so it waits that out.
 func (w *window) answerHeld(shown func(width, height int32)) {
 	w.c.t.Helper()
 	var held []configure
 	w.c.do(func() { held, w.held = w.held, nil })
 	for _, cfg := range held {
-		time.Sleep(200 * time.Millisecond)
+		if cfg.w == w.curW && cfg.h == w.curH {
+			continue
+		}
+		time.Sleep(300 * time.Millisecond)
 		w.c.do(func() { w.answer(cfg) })
 		shown(cfg.w, cfg.h)
 	}

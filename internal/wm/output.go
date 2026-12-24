@@ -247,8 +247,7 @@ func (o *Output) arrange() {
 	}
 	for i, r := range layout.Arrange(o.params(), o.usable, weights) {
 		w := tiled[i]
-		w.settle()
-		w.tiled, w.slot = true, r
+		w.tiled, w.slot, w.dragged = true, r, 0
 		content := r.Inset(bw)
 		// As dwm refuses a tiled client's own resize, a window that took
 		// another size is asked for its slot again, once.

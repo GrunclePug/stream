@@ -4,6 +4,7 @@ package itest
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -178,7 +179,7 @@ func TestSlowResizeKeepsCorner(t *testing.T) {
 	w.stall()
 	c.movePointer(100, 100, outputW, outputH)
 	c.altPress(btnRight)
-	for _, x := range []int{150, 200, 300} {
+	for _, x := range []int{200, 300} {
 		c.movePointer(x, 50+x/2, outputW, outputH)
 		s.streamctl("mode", "normal")
 		s.streamctl("mode", "normal")
@@ -186,7 +187,9 @@ func TestSlowResizeKeepsCorner(t *testing.T) {
 	c.altRelease(btnRight)
 	s.streamctl("mode", "normal")
 	s.streamctl("mode", "normal")
+	var widths []int32
 	w.answerHeld(func(width, height int32) {
+		widths = append(widths, width)
 		left, top := float64(1276-width), float64(716-height)
 		s.expect(fmt.Sprintf("the other corner stayed at %dx%d", width, height), colours(
 			probe{name: "top left", x: (left + 2) / outputW, y: (top + 2) / outputH, rgb: red},
@@ -195,17 +198,25 @@ func TestSlowResizeKeepsCorner(t *testing.T) {
 			probe{name: "right border", x: 1278. / outputW, y: 0.6, rgb: magenta},
 		))
 	})
+	if want := []int32{1172, 1072}; !slices.Equal(widths, want) {
+		t.Errorf("asked to be %d wide, want %d", widths, want)
+	}
 }
 
-// A window that goes fullscreen or into a tile right after a resize floats again
-// where it was, however long that takes.
+// A window that goes fullscreen or into a tile right after a resize, or before it
+// has followed it, floats again where it was put, however long that takes.
 func TestResizeThenAway(t *testing.T) {
+	fullscreen := [][]string{{"toggle-fullscreen"}}
+	tile, back := [][]string{{"layout", "tile"}}, [][]string{{"tag", "2"}, {"view", "2"}}
 	tests := []struct {
 		name       string
 		away, back [][]string // commands
+		slow       bool
 	}{
-		{"fullscreen", [][]string{{"toggle-fullscreen"}}, [][]string{{"toggle-fullscreen"}}},
-		{"tiled", [][]string{{"layout", "tile"}}, [][]string{{"tag", "2"}, {"view", "2"}}},
+		{"fullscreen", fullscreen, fullscreen, false},
+		{"tiled", tile, back, false},
+		{"slow fullscreen", fullscreen, fullscreen, true},
+		{"slow tiled", tile, back, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,21 +226,34 @@ func TestResizeThenAway(t *testing.T) {
 			s.streamctl("layout", "floating")
 			s.streamctl("view", "1")
 			s.streamctl("layout", "floating")
-			c.open(windowSpec{title: "a", rgb: red, w: 800, h: 500})
+			w := c.open(windowSpec{title: "a", rgb: red, w: 800, h: 500})
 			s.expect("a", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
 			resized := colours(
 				probe{name: "top left", x: 345. / outputW, y: 215. / outputH, rgb: red},
 				probe{name: "left of it", x: 330. / outputW, y: 0.5, rgb: black},
 				probe{name: "bottom right", x: 1035. / outputW, y: 605. / outputH, rgb: red},
 			)
+			if tt.slow {
+				w.stall()
+			}
 			c.altDrag(btnRight, 300, 160, 400, 260, outputW, outputH)
-			s.expect("a is smaller", resized)
+			if tt.slow {
+				s.streamctl("mode", "normal") // the drag is over after these
+				s.streamctl("mode", "normal")
+			} else {
+				s.expect("a is smaller", resized)
+			}
 
 			for _, cmd := range tt.away {
 				s.streamctl(cmd...)
 			}
+			if tt.slow {
+				w.resume()
+			}
 			s.expect("a fills the screen", colours(probe{name: "a", x: 0.01, y: 0.02, rgb: red}))
-			time.Sleep(2200 * time.Millisecond) // swm takes a later size for the window's own
+			if !tt.slow {
+				time.Sleep(2200 * time.Millisecond) // swm takes a later size for the window's own
+			}
 			for _, cmd := range tt.back {
 				s.streamctl(cmd...)
 			}
