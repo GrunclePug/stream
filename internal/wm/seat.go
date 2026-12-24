@@ -204,8 +204,6 @@ func (s *Seat) ensureFocus() {
 		s.pass(w)
 	} else if w != nil {
 		w.output.touch(w) // one that opened on a hidden tag isn't next
-	} else if s.yielded != nil && s.yielded.output != nil {
-		s.yielded = nil // the focus is on an empty monitor now, as pass leaves it
 	}
 }
 

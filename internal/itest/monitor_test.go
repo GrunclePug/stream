@@ -1057,27 +1057,62 @@ func TestReplugAfterSecondFullscreen(t *testing.T) {
 	}
 }
 
-// But not if the focus is on an empty monitor by then: it stays there, and new
-// windows open there, when the window can be seen again on the other one.
-func TestEndFullscreenOnOtherMonitor(t *testing.T) {
-	s, c := startTwoMonitors(t, right)
-	kb := c.watchKeyboard()
+// startTwoCovering starts a session where f is fullscreen on the right monitor, and
+// has the keyboard, and the left one was unplugged with g and a on it. a had the
+// keyboard there, and g asked for fullscreen since, behind f.
+func startTwoCovering(t *testing.T) (s *session, c *client, kb *keyboard, f, g, a *window) {
+	t.Helper()
+	s, c = startTwoMonitors(t, right)
+	kb = c.watchKeyboard()
 	open := func(title string, rgb uint32) *window {
 		t.Helper()
 		w := c.openWindow(title, rgb)
 		c.await(title+" did not get the keyboard", func() bool { return kb.focus == w.surface })
 		return w
 	}
-	f := open("f", green)
+	f = open("f", green)
 	s.streamctl("toggle-fullscreen")
 	s.streamctl("focus-mon", "next")
-	g := open("g", blue)
-	open("a", red)
+	g = open("g", blue)
+	a = open("a", red)
 	c.enableOutputs(right)
 	s.expectOutputs(right)
 	c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
 	g.askFullscreen("")
 	s.streamctl("mode", "normal")
+	return s, c, kb, f, g, a
+}
+
+// The window gets the keyboard back too if the fullscreen one that has it closes
+// while the one that covers it on its own monitor leaves fullscreen, with the
+// monitors gone or swm restarting.
+func TestReplugAndEndTwoFullscreen(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart %v", restart), func(t *testing.T) {
+			s, c, kb, f, g, a := startTwoCovering(t)
+			if restart {
+				s.stopSwm()
+			} else {
+				c.enableOutputs()
+				s.expectOutputs()
+			}
+			f.close()
+			g.leaveFullscreen()
+			c.enableOutputs(left, right)
+			if restart {
+				s.startSwm()
+			}
+			s.expectOutputs(left, right)
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+			s.expectFocusedOutput(left)
+		})
+	}
+}
+
+// But it doesn't if the focus is on an empty monitor by then: that stays there, and
+// new windows open there.
+func TestEndFullscreenOnOtherMonitor(t *testing.T) {
+	s, c, kb, f, g, _ := startTwoCovering(t)
 	c.enableOutputs(left, right)
 	s.expectOutputs(left, right)
 	s.expect("g covers a", covers("g", blue, 0, 0.5))
@@ -1092,4 +1127,7 @@ func TestEndFullscreenOnOtherMonitor(t *testing.T) {
 	s.expect("a shows", colours(probe{name: "a", x: 0.125, y: 0.5, rgb: red}))
 	s.streamctl("mode", "normal")
 	s.expectFocusedOutput(right)
+	n := c.openWindow("n", green)
+	s.expect("n opens on the right", colours(probe{name: "n", x: 0.75, y: 0.5, rgb: green}))
+	c.await("n did not get the keyboard", func() bool { return kb.focus == n.surface })
 }

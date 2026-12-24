@@ -32,7 +32,7 @@ To put each window back where it was, `swm` saves its state whenever it changes:
 
 * for each window: its monitor, tags, floating size and place, height in its column, whether it's fullscreen, a scratchpad or waiting behind a fullscreen window, and, if its monitor was unplugged, where it goes back to;
 * for each monitor: its position and size, its shown tags, each tag's layout, master size and master count, its gap, and the order of its windows;
-* which window and monitor have the focus, and how floating windows stack.
+* which window and monitor have the focus, which window gets it back from a fullscreen one, and how floating windows stack.
 
 A window that opens while `swm` is away is treated as a new one once it's back.
 

@@ -392,6 +392,9 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 		s.manageDragRequests()
 		s.manageOp()
 		s.ensureFocus()
+		if y := s.yielded; s.focused == nil && y != nil && y.output != nil {
+			s.yielded = nil // the focus is on an empty monitor now, as pass leaves it
+		}
 	}
 	for _, o := range wm.outputs {
 		o.arrange()
