@@ -518,10 +518,10 @@ func (wm *WM) adoptParked() {
 			w.shiftFloat(w.parkedAt, m.area)
 			w.keepReachable(m.usable)
 			wm.persist.reorderLater(m)
+			w.parkedOn = ""
 		} else {
-			wm.focusedOutput().takeIn(w, w.parkedAt)
+			wm.focusedOutput().takeIn(w, w.parkedAt) // finishRestore puts it last
 		}
-		w.parkedOn = ""
 	}
 	wm.parked = nil
 }
@@ -577,7 +577,7 @@ func (wm *WM) reapOutputs() {
 	for _, o := range gone {
 		wm.log.Debug("output removed", "name", o.name)
 		var fallback *Output
-		if len(wm.outputs) > 0 {
+		if len(wm.outputs) > 0 && !wm.awaitingNames() {
 			fallback = wm.outputs[0]
 		}
 		for _, w := range o.clients {
@@ -585,8 +585,9 @@ func (wm *WM) reapOutputs() {
 			if fallback != nil {
 				fallback.takeIn(w, o.area)
 			} else {
-				// No other output: the windows wait for this one, as on a
-				// VT switch, when river removes every output.
+				// No other output, or one that just came and gets its tags
+				// with its name: the windows wait for this one, as on a VT
+				// switch, when river removes every output.
 				w.parkedOn, w.parkedAt = o.name, o.area
 				wm.parked = append(wm.parked, w)
 			}

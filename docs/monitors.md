@@ -32,4 +32,4 @@ stream remembers each monitor by its output name. When one is plugged back in, i
 
 ## Switching VTs
 
-When you switch to another virtual terminal (Ctrl+Alt+F1 and so on), river disconnects every monitor until you come back. With nowhere to move the windows, stream sets them aside. When the monitors return, each window goes back to its monitor, with its tags and its place in the layout.
+When you switch to another virtual terminal (Ctrl+Alt+F1 and so on), river disconnects every monitor until you come back. With nowhere to move the windows, stream sets them aside. When the monitors return, each window goes back to its monitor, with its tags and its place in the layout. The same happens when you swap your only monitor for another one. Windows whose monitor doesn't return go to the focused one, onto its shown tags and after its own windows.

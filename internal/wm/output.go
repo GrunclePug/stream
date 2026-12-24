@@ -101,8 +101,12 @@ func (o *Output) attach(w *Window) {
 }
 
 // attachBottom adds w at the end of the stack, on the given tags, for windows
-// that come back or move here from an output that went away.
+// that come back or move here from an output that went away. Without tags it
+// shows, unless it's a scratchpad that is put away.
 func (o *Output) attachBottom(w *Window, tags uint32) {
+	if tags == 0 && w.scratch == "" {
+		tags = o.tags()
+	}
 	w.output, w.tags = o, tags
 	o.clients = append(o.clients, w)
 	o.focusOrder = append(o.focusOrder, w)

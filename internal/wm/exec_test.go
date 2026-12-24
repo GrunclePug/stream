@@ -299,6 +299,9 @@ func TestAdoptParked(t *testing.T) {
 		var ws []*Window
 		for _, tg := range tags {
 			w := &Window{wm: wm, tags: tg, parkedOn: "eDP-1"}
+			if tg == 0 {
+				w.scratch = "term"
+			}
 			ws = append(ws, w)
 			wm.windows = append(wm.windows, w)
 		}
@@ -420,6 +423,37 @@ func TestRestack(t *testing.T) {
 				t.Errorf("stacked %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParkedScratchpad(t *testing.T) {
+	cfg := config.Default()
+	wm := &WM{log: slog.New(slog.DiscardHandler), cfg: cfg}
+	o := &Output{wm: wm, tagset: [2]uint32{1, 1}}
+	w := &Window{wm: wm, scratch: "term", parkedOn: "DP-1"}
+	wm.windows = []*Window{w}
+	s := &Seat{wm: wm, output: o}
+	wm.exec(s, command.Command{Name: "scratchpad", Args: []string{"term"}}, nil)
+	if w.output != nil {
+		t.Error("moved")
+	}
+}
+
+// A scratchpad that a reload dropped from the config while its monitor was away
+// is an ordinary window when it comes back, and shows.
+func TestDroppedScratchpadComesBack(t *testing.T) {
+	for _, name := range []string{"DP-1", "DP-2"} { // its own monitor, another one
+		wm := &WM{log: slog.New(slog.DiscardHandler)}
+		o := &Output{wm: wm, name: name, tagset: [2]uint32{0b10, 1}}
+		wm.outputs = []*Output{o}
+		wm.seats = []*Seat{{wm: wm, output: o}}
+		dropped := &Window{wm: wm, parkedOn: "DP-1"}
+		putAway := &Window{wm: wm, parkedOn: "DP-1", scratch: "term"}
+		wm.parked = []*Window{dropped, putAway}
+		wm.adoptParked()
+		if dropped.tags != 0b10 || putAway.tags != 0 {
+			t.Errorf("on %s: dropped one on tags %#b, put away one on %#b", name, dropped.tags, putAway.tags)
+		}
 	}
 }
 

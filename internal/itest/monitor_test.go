@@ -303,3 +303,51 @@ func TestSendToFloatingWindows(t *testing.T) {
 	s.expectState("a focused", focusedTitle(right, "a"))
 	s.expect("a on top", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
 }
+
+// Switching from one monitor to another in one go, as when a laptop is docked,
+// brings the windows onto the tag the new one shows.
+func TestSwapMonitors(t *testing.T) {
+	s, c := startTwoMonitors(t, right)
+	s.streamctl("view", "3")
+	s.expectState("right shows tag 3", shownTags(right, 3))
+	c.enableOutputs(left)
+	s.expectOutputs(left)
+	kb := c.watchKeyboard()
+	a := c.openWindow("a", red)
+	s.expect("a on the left monitor", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+
+	c.enableOutputs(right)
+	s.expectOutputs(right)
+	s.expectState("a on the shown tag", occupied(right, 3))
+	s.expect("a shows", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	c.await("a lost the keyboard", func() bool { return kb.focus == a.surface })
+}
+
+// When only one of the monitors comes back, or swm restarts meanwhile, the
+// windows of the missing one go behind the ones that are at home there.
+func TestOneMonitorComesBack(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			s, c := startTwoMonitors(t, left)
+			c.openWindow("b", green)
+			s.expect("b on the left monitor", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+			s.streamctl("focus-mon", "next")
+			c.openWindow("a", red)
+			s.expect("a on the right monitor", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
+
+			c.enableOutputs()
+			s.expectOutputs()
+			if restart {
+				s.stopSwm()
+				s.startSwm()
+			}
+			c.enableOutputs(right)
+			s.expectOutputs(right)
+			s.expect("a is still the master", colours(
+				probe{name: "a", x: 0.25, y: 0.5, rgb: red},
+				probe{name: "b", x: 0.8, y: 0.5, rgb: green},
+			))
+			s.expectState("a focused", focusedTitle(right, "a"))
+		})
+	}
+}

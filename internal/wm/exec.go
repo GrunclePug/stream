@@ -165,6 +165,7 @@ func (wm *WM) toggleScratchpad(s *Seat, name string) {
 		}
 		wm.scratchSpawned[name] = time.Now()
 		wm.spawn(sp.Command)
+	case w.output == nil: // it still waits for its monitor
 	case w.output == o && w.visible():
 		w.tags = 0
 		s.refocus()

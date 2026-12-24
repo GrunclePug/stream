@@ -98,14 +98,14 @@ func (wm *WM) restoreWindow(w *Window) bool {
 	}
 	wm.restack(w)
 	o, tags := wm.outputNamed(sw.Output), sw.Tags&allTags
-	putAway := w.scratch != "" && tags == 0
 	if o == nil {
 		// Its monitor is gone: like a window from an unplugged monitor, it
 		// goes onto the focused one's shown tags.
-		o, tags = wm.focusedOutput(), 0
-	}
-	if tags == 0 && !putAway {
-		tags = o.tags()
+		o = wm.focusedOutput()
+		if tags != 0 {
+			tags = o.tags()
+		}
+		w.parkedOn = sw.Output
 	}
 	o.attachBottom(w, tags)
 	w.keepReachable(o.usable)
@@ -147,8 +147,8 @@ func (wm *WM) awaitingNames() bool {
 }
 
 // finishRestore puts the layout and focus order of outputs that got
-// restored windows back as saved, with windows that are new to swm first,
-// and focuses the window that had focus.
+// restored windows back as saved, with windows that are new to swm first and
+// those of a monitor that is gone last, and focuses the window that had focus.
 func (wm *WM) finishRestore() {
 	p := &wm.persist
 	for _, o := range p.reorder {
@@ -160,6 +160,11 @@ func (wm *WM) finishRestore() {
 		sortBy(o.focusOrder, so.FocusOrder)
 	}
 	p.reorder = p.reorder[:0]
+	for _, w := range wm.windows {
+		if w.output != nil {
+			w.parkedOn = ""
+		}
+	}
 
 	if p.focus == "" || len(wm.outputs) == 0 || wm.awaitingNames() {
 		return
@@ -175,11 +180,15 @@ func (wm *WM) finishRestore() {
 }
 
 // sortBy orders ws by where their identifiers are in order; windows not in
-// it go first, in the order they had.
+// it go first, and those whose own monitor is gone last, in the order they had.
 func sortBy(ws []*Window, order []string) {
-	slices.SortStableFunc(ws, func(a, b *Window) int {
-		return slices.Index(order, a.id) - slices.Index(order, b.id)
-	})
+	place := func(w *Window) int {
+		if w.parkedOn != "" {
+			return len(order)
+		}
+		return slices.Index(order, w.id)
+	}
+	slices.SortStableFunc(ws, func(a, b *Window) int { return place(a) - place(b) })
 }
 
 // saveState writes the state file if anything in it changed.
