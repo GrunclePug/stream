@@ -248,6 +248,13 @@ func (wm *WM) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface str
 	case proto.RiverWindowManagerV1Name:
 		wm.managerOffered = version
 		if version >= windowManagerVersion {
+			// river forgets to tell a new window manager that the session is
+			// locked if windows were open when the last one went away, and
+			// every binding would then work at the lock screen. Stopping a
+			// window manager resets what river thinks it told.
+			last := &stoppedManager{obj: proto.As[proto.RiverWindowManagerV1](wm.registry.Bind(name, iface, windowManagerVersion))}
+			last.obj.SetUserData(last)
+			last.obj.Stop()
 			wm.manager = proto.As[proto.RiverWindowManagerV1](wm.registry.Bind(name, iface, windowManagerVersion))
 		}
 	case proto.RiverXkbBindingsV1Name:
@@ -273,6 +280,16 @@ func (wm *WM) HandleWlRegistryGlobal(ctx context.Context, name uint32, iface str
 		wm.wlOutputs[name] = version
 	}
 }
+
+// stoppedManager is a window manager object that is no longer used, and goes
+// away once river is done with it.
+type stoppedManager struct {
+	proto.RiverWindowManagerV1Stub
+	obj proto.RiverWindowManagerV1
+}
+
+func (m *stoppedManager) HandleRiverWindowManagerV1Finished(ctx context.Context)    { m.obj.Destroy() }
+func (m *stoppedManager) HandleRiverWindowManagerV1Unavailable(ctx context.Context) { m.obj.Destroy() }
 
 func (wm *WM) HandleWlRegistryGlobalRemove(ctx context.Context, name uint32) {
 	delete(wm.wlOutputs, name)

@@ -48,5 +48,5 @@ Windows are matched by an identifier river gives each one, and monitors by their
 
 * **The bar, wallpaper, launcher and notifications**: separate programs, started from the river init.
 * **Keyboard layouts**: not configured by stream. Input devices are: `swm` sets key repeat and libinput options such as tap-to-click (see [Configuration](configuration.md#input-devices)).
-* **Lock screens**: river's session lock. While it's on, only bindings marked `-locked` work.
+* **Lock screens**: river's session lock. While it's on, only bindings marked `-locked` work, also if `swm` restarts meanwhile, and moving the pointer changes nothing behind it.
 * **Window decorations**: stream asks programs to leave out their title bars and draws only borders.

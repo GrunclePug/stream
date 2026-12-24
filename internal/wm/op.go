@@ -34,6 +34,7 @@ type pointerOp struct {
 	kind     opKind
 	w        *Window
 	below    *Window     // opWeights: the window under the divider; w is above it
+	output   *Output     // w's output at the start
 	x0, y0   int32       // pointer position at the start
 	dx, dy   int32       // total motion since the start
 	start    layout.Rect // w's floating geometry at the start
@@ -108,6 +109,7 @@ func (s *Seat) startDivider(o *Output) {
 
 func (s *Seat) begin(op pointerOp) {
 	w := op.w
+	op.output = w.output
 	s.op = op
 	s.obj.OpStartPointer()
 	s.wm.log.Debug("drag", "op", op.kind.String(), "app_id", op.w.appID, "title", op.w.title)
@@ -148,12 +150,13 @@ func (s *Seat) manageOp() {
 	if op.kind == opNone {
 		return
 	}
-	w := op.w
-	if w.output == nil || !w.visible() || (op.below != nil && (op.below.output != w.output || !op.below.visible())) {
+	w, o := op.w, op.output
+	// Locking the session ends a drag, and a key pressed during it or an
+	// unplugged monitor can take a window away from it.
+	if s.wm.locked || w.output != o || !w.visible() || w.fullscreen || (op.below != nil && (op.below.output != o || !op.below.visible())) {
 		s.endOp()
 		return
 	}
-	o := w.output
 	x, y := op.x0+op.dx, op.y0+op.dy
 
 	switch op.kind {
