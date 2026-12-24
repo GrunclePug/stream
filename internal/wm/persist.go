@@ -180,7 +180,7 @@ func (wm *WM) awaitingNames() bool {
 // those of a monitor that is gone last. The window that had the focus gets it.
 func (wm *WM) finishRestore() {
 	p := &wm.persist
-	if p.focus != "" && len(wm.outputs) > 0 && !wm.awaitingNames() {
+	if (p.focus != "" || p.yielded != "") && len(wm.outputs) > 0 && !wm.awaitingNames() {
 		if s := wm.primarySeat(); s != nil {
 			if w := wm.visibleWindow(p.focus); w != nil {
 				s.focused, s.output = w, w.output
@@ -295,9 +295,9 @@ func (wm *WM) saveState() {
 		st.Focused, st.Yielded, st.FocusedOutput = p.focus, p.yielded, s.returnTo // not restored yet
 		if st.Focused == "" && s.focused != nil {
 			st.Focused = s.focused.id
-			if s.yielded != nil {
-				st.Yielded = s.yielded.id
-			}
+		}
+		if st.Yielded == "" && s.yielded != nil {
+			st.Yielded = s.yielded.id
 		}
 		if st.FocusedOutput == "" && s.output != nil {
 			st.FocusedOutput = s.output.name

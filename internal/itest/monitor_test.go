@@ -967,13 +967,16 @@ func TestReplugTwoFullscreen(t *testing.T) {
 
 // The keyboard goes back to where it was too if the fullscreen window that took it
 // closes or ends fullscreen while the monitors return, and swm restarts or all of
-// them were gone, as on a VT switch.
+// them were gone, as on a VT switch, or both.
 func TestReplugAndEndFullscreen(t *testing.T) {
 	ends := map[string]func(w *window){"closed": (*window).close, "left": (*window).leaveFullscreen}
 	for name, end := range ends {
-		for i := range 4 {
-			stays, vt := []string{left, right}[i&1], i&2 != 0
-			t.Run(fmt.Sprintf("%s, with %s, VT switch %v", name, stays, vt), func(t *testing.T) {
+		for i := range 6 {
+			stays, vt, restart := []string{left, right}[i%2], i >= 2, i < 2 || i >= 4
+			if name == "left" && vt && restart {
+				continue // swm forgets what a program asked for without a monitor
+			}
+			t.Run(fmt.Sprintf("%s, with %s, VT switch %v, restart %v", name, stays, vt, restart), func(t *testing.T) {
 				s, c := startTwoMonitors(t, right)
 				kb := c.watchKeyboard()
 				f := c.openWindow("f", green)
@@ -990,6 +993,11 @@ func TestReplugAndEndFullscreen(t *testing.T) {
 					c.enableOutputs()
 					s.expectOutputs()
 					end(f)
+					if restart {
+						s.streamctl("mode", "normal") // swm has seen it once this is answered
+						s.stopSwm()
+						s.startSwm()
+					}
 					c.enableOutputs(left, right)
 				} else {
 					s.stopSwm()
@@ -999,7 +1007,7 @@ func TestReplugAndEndFullscreen(t *testing.T) {
 				}
 				s.expectOutputs(left, right)
 				c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
-				onRight := probe{name: "f", x: 0.75, y: 0.5, rgb: green}
+				onRight := probe{name: "f's border", x: 0.5, y: 0.5, dx: border / 2, rgb: cyan}
 				if f.gone {
 					onRight = probe{name: "right monitor", x: 0.75, y: 0.5, rgb: black}
 				}
