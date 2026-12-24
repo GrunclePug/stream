@@ -260,6 +260,9 @@ func (wm *WM) saveState() {
 		if w.id == "" {
 			continue
 		}
+		if w.fullscreenRequest || w.exitRequest {
+			st.Requests[w.id] = w.fullscreenRequest // it waits for a monitor
+		}
 		if sw := p.saved.Windows[w.id]; sw != nil {
 			st.Windows[w.id] = sw // still waiting to be restored
 			continue

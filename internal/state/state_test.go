@@ -18,6 +18,7 @@ func TestRoundTrip(t *testing.T) {
 		FocusOrder: []string{"def", "abc"},
 	}
 	s.Windows["abc"] = &Window{Output: "DP-1", Tags: 4, Floating: true, Float: Rect{1, 2, 3, 4}, Scratch: "term"}
+	s.Requests["def"] = false
 	data, err := s.Encode()
 	if err != nil {
 		t.Fatal(err)
