@@ -375,28 +375,39 @@ func TestSwapMonitors(t *testing.T) {
 // When only one of the monitors comes back, or swm restarts meanwhile, the
 // windows of the missing one go behind the ones that are at home there.
 func TestOneMonitorComesBack(t *testing.T) {
-	for _, restart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
-			s, c := startTwoMonitors(t, left)
+	tests := []struct {
+		back, gone string
+		backX      float64 // the middle of back, and of gone
+		goneX      float64
+		restart    bool
+	}{
+		{left, right, 0.25, 0.75, false},
+		{left, right, 0.25, 0.75, true},
+		{right, left, 0.75, 0.25, false},
+		{right, left, 0.75, 0.25, true},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s restart=%v", tt.back, tt.restart), func(t *testing.T) {
+			s, c := startTwoMonitors(t, tt.gone)
 			c.openWindow("b", green)
-			s.expect("b on the left monitor", colours(probe{name: "b", x: 0.25, y: 0.5, rgb: green}))
+			s.expect("b on the monitor that goes", colours(probe{name: "b", x: tt.goneX, y: 0.5, rgb: green}))
 			s.streamctl("focus-mon", "next")
 			c.openWindow("a", red)
-			s.expect("a on the right monitor", colours(probe{name: "a", x: 0.75, y: 0.5, rgb: red}))
+			s.expect("a on the one that comes back", colours(probe{name: "a", x: tt.backX, y: 0.5, rgb: red}))
 
 			c.enableOutputs()
 			s.expectOutputs()
-			if restart {
+			if tt.restart {
 				s.stopSwm()
 				s.startSwm()
 			}
-			c.enableOutputs(right)
-			s.expectOutputs(right)
+			c.enableOutputs(tt.back)
+			s.expectOutputs(tt.back)
 			s.expect("a is still the master", colours(
 				probe{name: "a", x: 0.25, y: 0.5, rgb: red},
 				probe{name: "b", x: 0.8, y: 0.5, rgb: green},
 			))
-			s.expectState("a focused", focusedTitle(right, "a"))
+			s.expectState("a focused", focusedTitle(tt.back, "a"))
 		})
 	}
 }
