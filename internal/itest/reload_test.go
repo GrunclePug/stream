@@ -87,3 +87,36 @@ func TestReloadAdoptsScratchpad(t *testing.T) {
 		probe{name: "left of it", x: 0.1, y: 0.5, rgb: black},
 	))
 }
+
+// A renamed scratchpad is still the same window, also when an older one has its
+// app-id. One that is now another program takes that program's window.
+func TestReloadChangedScratchpad(t *testing.T) {
+	s := startSession(t, config+scratchpads)
+	c := s.connect()
+	first := c.open(windowSpec{title: "first", appID: "one", rgb: blue})
+	s.expect("first", colours(probe{name: "first", x: 0.5, y: 0.5, rgb: blue}))
+	c.open(windowSpec{title: "plain", appID: "one", rgb: green})
+	s.expect("plain", colours(probe{name: "plain", x: 0.1, y: 0.5, rgb: green}))
+	first.close()
+	c.open(windowSpec{title: "one", appID: "one", rgb: red})
+	s.expect("one", colours(probe{name: "one", x: 0.5, y: 0.5, rgb: red}))
+	s.streamctl("scratchpad", "one")
+	s.expect("one put away", colours(probe{name: "plain", x: 0.5, y: 0.5, rgb: green}))
+
+	uno := strings.ReplaceAll(scratchpads, "scratchpad one", "scratchpad uno")
+	s.reload(config + uno)
+	s.streamctl("scratchpad", "uno")
+	s.expect("one called by its new name", colours(
+		probe{name: "one", x: 0.5, y: 0.5, rgb: red},
+		probe{name: "plain", x: 0.1, y: 0.5, rgb: green},
+	))
+
+	c.open(windowSpec{title: "other", appID: "other", rgb: blue})
+	s.expect("other", colours(probe{name: "other", x: 0.1, y: 0.5, rgb: blue}))
+	s.reload(config + strings.ReplaceAll(uno, "uno one", "uno other"))
+	s.streamctl("scratchpad", "uno")
+	s.expect("other put away", colours(
+		probe{name: "one", x: 0.5, y: 0.5, rgb: red},
+		probe{name: "plain", x: 0.1, y: 0.5, rgb: green},
+	))
+}

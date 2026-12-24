@@ -382,6 +382,9 @@ func (wm *WM) followDefaults(old config.Config) {
 		}
 	}
 	for _, so := range wm.persist.outputs {
+		if so == nil {
+			continue
+		}
 		follow(&so.Gap, old.Gap, cfg.Gap)
 		for i := range so.Tags {
 			t := &so.Tags[i]
@@ -400,27 +403,35 @@ func follow[T comparable](v *T, old, now T) {
 }
 
 // updateScratchpads matches the windows with the new config's scratchpads. One
-// whose scratchpad is gone becomes an ordinary window, shown if it was hidden.
-// A scratchpad the old config didn't have takes the first open window with its
-// app-id, and leaves it where it is.
+// whose scratchpad is gone, or is now another program, becomes an ordinary
+// window, shown if it was hidden. A scratchpad that is new takes the first open
+// window with its app-id, and leaves it where it is: one that was a scratchpad
+// until now, if there is any, as when the scratchpad got another name.
 func (wm *WM) updateScratchpads(old config.Config) {
+	kept := func(name string) bool {
+		was, ok := old.Scratchpad(name)
+		now, still := wm.cfg.Scratchpad(name)
+		return ok && still && was.AppID == now.AppID
+	}
+	var dropped []*Window
 	for _, w := range wm.windows {
-		if w.scratch != "" && !wm.hasScratchpad(w.scratch) {
+		if w.scratch != "" && !kept(w.scratch) {
 			w.scratch = ""
+			dropped = append(dropped, w)
 		}
 	}
 	for _, sp := range wm.cfg.Scratchpads {
-		if was, ok := old.Scratchpad(sp.Name); (ok && was.AppID == sp.AppID) || wm.scratchWindow(sp.Name) != nil {
+		if kept(sp.Name) {
 			continue
 		}
-		for _, w := range wm.windows {
+		for _, w := range slices.Concat(dropped, wm.windows) {
 			if w.appID == sp.AppID && w.scratch == "" && !w.new {
 				w.scratch = sp.Name
 				break
 			}
 		}
 	}
-	for _, w := range wm.windows {
+	for _, w := range dropped {
 		if w.scratch == "" && w.tags == 0 && w.output != nil {
 			w.tags = w.output.tags()
 		}
