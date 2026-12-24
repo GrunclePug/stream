@@ -495,10 +495,8 @@ func (wm *WM) manageNew(w *Window) {
 		}
 	}
 	wm.raise(w) // new windows map on top, as in dwm
-	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() {
-		if !w.waiting {
-			s.focus(w)
-		}
+	if s := wm.primarySeat(); s != nil && o == s.output && w.visible() && !w.waiting {
+		s.focus(w)
 	}
 }
 

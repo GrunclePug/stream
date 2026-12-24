@@ -124,9 +124,7 @@ func (s *Seat) forget(w *Window) {
 	}
 	if s.focused == w {
 		s.focused = nil
-		if s.output != nil {
-			s.focusRaise(s.output.lastFocused())
-		}
+		s.refocus()
 	}
 }
 
@@ -147,6 +145,16 @@ func (s *Seat) focusRaise(w *Window) {
 	s.focus(w)
 	if w != nil && w.output != nil && w.output.isFloating(w) {
 		s.wm.raise(w)
+	}
+}
+
+// pass is focusRaise when it isn't the user who chooses w. The window that gave up
+// the focus still gets it back if it's only another fullscreen one that has it now.
+func (s *Seat) pass(w *Window) {
+	y := s.yielded
+	s.focusRaise(w)
+	if w != nil && w.fullscreen && y != nil && y != w && y.visible() {
+		s.yielded = y
 	}
 }
 
@@ -193,11 +201,7 @@ func (s *Seat) ensureFocus() {
 		s.focusRaise(f)
 		s.yielded = w
 	} else if w != s.focused || w != last {
-		y := s.yielded
-		s.focusRaise(w)
-		if f != nil && y != nil && y.visible() {
-			s.yielded = y // another fullscreen window covers it now
-		}
+		s.pass(w)
 	} else if w != nil {
 		w.output.touch(w) // one that opened on a hidden tag isn't next
 	}

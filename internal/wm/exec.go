@@ -236,7 +236,7 @@ func neighbour(ws []*Window, w *Window, dir string) *Window {
 // output.
 func (s *Seat) refocus() {
 	if s.output != nil {
-		s.focusRaise(s.output.lastFocused())
+		s.pass(s.output.lastFocused())
 	}
 }
 

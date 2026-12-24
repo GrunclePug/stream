@@ -993,3 +993,33 @@ func TestReplugAndLeaveFullscreen(t *testing.T) {
 		})
 	}
 }
+
+// It also does if another fullscreen window came and went in between.
+func TestReplugAfterSecondFullscreen(t *testing.T) {
+	ends := map[string]func(w *window){"closed": (*window).close, "left": (*window).leaveFullscreen}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			s, c := startTwoMonitors(t, right)
+			kb := c.watchKeyboard()
+			f := c.openWindow("f", green)
+			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+			s.streamctl("toggle-fullscreen")
+			s.streamctl("focus-mon", "next")
+			a := c.openWindow("a", red)
+			c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+			c.enableOutputs(left)
+			s.expectOutputs(left)
+			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+			g := c.open(windowSpec{title: "g", rgb: blue, fullscreen: afterBuffer})
+			s.expect("g covers f", covers("g", blue, 0, 1))
+			c.await("g did not get the keyboard", func() bool { return kb.focus == g.surface })
+			end(g)
+			s.expect("f shows again", covers("f", green, 0, 1))
+			c.await("f did not get the keyboard back", func() bool { return kb.focus == f.surface })
+
+			c.enableOutputs(left, right)
+			s.expectOutputs(left, right)
+			c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+		})
+	}
+}
