@@ -134,3 +134,26 @@ func TestResizeKeepsCorner(t *testing.T) {
 	s.expect("a is smaller", colours(probe{name: "top left", x: 0.1, y: 0.1, rgb: black}))
 	s.expect("the other corner stayed", corner)
 }
+
+// A window that is slow to follow a resize keeps that corner as well, also when
+// it catches up after the button is released.
+func TestSlowResizeKeepsCorner(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	w := c.open(windowSpec{title: "a", rgb: red, w: 400, h: 300})
+	s.expect("a", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	s.streamctl("toggle-float")
+	s.streamctl("mode", "normal")
+	corner := colours(
+		probe{name: "a", x: 1270. / outputW, y: 710. / outputH, rgb: red},
+	)
+	s.expect("a floats", corner)
+
+	w.stall()
+	c.altDrag(btnRight, 100, 100, 300, 200, outputW, outputH)
+	s.streamctl("mode", "normal")
+	s.streamctl("mode", "normal")
+	w.resume()
+	s.expect("a is smaller", colours(probe{name: "top left", x: 0.1, y: 0.1, rgb: black}))
+	s.expect("the other corner stayed", corner)
+}

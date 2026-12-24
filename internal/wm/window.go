@@ -60,7 +60,8 @@ type Window struct {
 	weight float64
 
 	// resizing is set during a resize, which drags the edges in dragged. The
-	// opposite edges stay in place, whatever size the window takes.
+	// opposite edges stay in place, whatever size the window takes, until it
+	// has taken one.
 	resizing bool
 	dragged  uint32
 
@@ -208,7 +209,7 @@ func (w *Window) settle() {
 
 // untile gives a tiled window the floating geometry it has on screen.
 func (w *Window) untile() {
-	w.float, w.tiled = w.box(), false
+	w.float, w.tiled, w.dragged = w.box(), false, 0
 }
 
 // shiftFloat keeps a window's place relative to its output when that moves, or

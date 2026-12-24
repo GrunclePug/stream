@@ -353,7 +353,7 @@ func (o *Output) place(w *Window) {
 		w.float = w.box()
 		w.keepSize()
 	}
-	if !w.resizing {
+	if !w.resizing && w.width == w.proposedW && w.height == w.proposedH {
 		w.settle()
 	}
 }

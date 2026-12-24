@@ -113,7 +113,10 @@ func (s *Seat) begin(op pointerOp) {
 	s.op = op
 	s.obj.OpStartPointer()
 	s.wm.log.Debug("drag", "op", op.kind.String(), "app_id", op.w.appID, "title", op.w.title)
-	if op.kind == opResize {
+	switch op.kind {
+	case opMove:
+		w.settle()
+	case opResize:
 		w.obj.InformResizeStart()
 		w.resizing, w.dragged = true, op.edges
 	}
