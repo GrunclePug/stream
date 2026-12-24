@@ -63,6 +63,7 @@ func (wm *WM) exec(s *Seat, c command.Command, target *Window) {
 		}
 	case "layout":
 		o.setLayout(arg)
+		s.refocus() // dwm's restack: the floating layout has it on top
 	case "mfact":
 		if o.params().Kind == layout.Floating {
 			break // as in dwm: the floating layout has no master area

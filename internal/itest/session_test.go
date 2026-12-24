@@ -281,6 +281,7 @@ type outputState struct {
 	Tags     []int  `json:"tags"`
 	Occupied []int  `json:"occupied"`
 	Title    string `json:"title"`
+	Layout   string `json:"layout"`
 }
 
 // output returns the state of the output called name.

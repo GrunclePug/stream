@@ -41,6 +41,28 @@ func TestFloatingOverMonocle(t *testing.T) {
 	))
 }
 
+// The window monocle shows is on top after a switch to the floating layout.
+func TestMonocleToFloating(t *testing.T) {
+	s := startSession(t, config)
+	c := s.connect()
+	s.streamctl("layout", "monocle")
+	c.openWindow("a", red)
+	s.expect("a", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+	c.openWindow("b", green)
+	s.expect("b covers a", colours(probe{name: "b", x: 0.5, y: 0.5, rgb: green}))
+	s.streamctl("focus", "next")
+	s.expect("a covers b", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+
+	s.streamctl("layout", "floating")
+	s.expectState("floating layout", func(st wmState) error {
+		if got := st.output(left).Layout; got != "floating" {
+			return fmt.Errorf("layout %s", got)
+		}
+		return nil
+	})
+	s.expect("a still on top", colours(probe{name: "a", x: 0.5, y: 0.5, rgb: red}))
+}
+
 // A dialog whose window is on a tag that isn't shown opens in the middle of the
 // screen.
 func TestDialogOfHiddenWindow(t *testing.T) {
