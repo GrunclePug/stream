@@ -60,6 +60,7 @@ type Window struct {
 	Fullscreen bool    `json:"fullscreen,omitempty"`
 	Scratch    string  `json:"scratchpad,omitempty"`
 	Waiting    bool    `json:"waiting,omitempty"` // next to be focused, once no longer covered
+	Started    bool    `json:"started,omitempty"` // opened since a fullscreen window last took the focus
 	Home       *Home   `json:"home,omitempty"`
 }
 

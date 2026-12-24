@@ -1085,3 +1085,109 @@ func TestEndFullscreenOnOtherMonitor(t *testing.T) {
 	s.streamctl("mode", "normal")
 	s.expectFocusedOutput(right)
 }
+
+// startBehindFullscreen starts a session with two monitors where f is fullscreen
+// on the right one and the left one, with the window a that had the keyboard, was
+// unplugged since. f opens fullscreen itself if asks says so.
+func startBehindFullscreen(t *testing.T, asks askTime) (s *session, c *client, kb *keyboard, a, f *window) {
+	t.Helper()
+	s, c = startTwoMonitors(t, right)
+	kb = c.watchKeyboard()
+	f = c.open(windowSpec{title: "f", rgb: green, fullscreen: asks})
+	c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+	if asks == never {
+		s.streamctl("toggle-fullscreen")
+	}
+	s.expect("f fullscreen", covers("f", green, 0.5, 1))
+	s.streamctl("focus-mon", "next")
+	a = c.openWindow("a", red)
+	c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+	c.enableOutputs(right)
+	s.expectOutputs(right)
+	c.await("f did not get the keyboard along with the screen", func() bool { return kb.focus == f.surface })
+	return s, c, kb, a, f
+}
+
+// A game started over that fullscreen window is what the user is at now: it keeps
+// the keyboard when the monitor returns, whatever happens in between. Closing it
+// gives the keyboard to the window before it on its monitor, as always.
+func TestReplugKeepsStartedGame(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		asks    askTime // later, once it has been open for a while, if never
+		restart bool
+		between [][]string // the monitors that are there, one step after another
+	}{
+		{name: "asks at once", asks: atOnce},
+		{name: "asks before it shows", asks: beforeBuffer},
+		{name: "asks when it shows", asks: afterBuffer},
+		{name: "asks later", asks: never},
+		{name: "restart", asks: atOnce, restart: true},
+		{name: "VT switch", asks: atOnce, between: [][]string{{}}},
+		{name: "other monitor", asks: atOnce, between: [][]string{{left}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, c, kb, a, f := startBehindFullscreen(t, never)
+			g := c.open(windowSpec{title: "g", rgb: blue, fullscreen: tt.asks})
+			if tt.asks == never {
+				time.Sleep(openWait)
+				g.askFullscreen("")
+			}
+			s.expect("g covers f", covers("g", blue, 0, 1))
+			c.await("g did not get the keyboard", func() bool { return kb.focus == g.surface })
+			if tt.restart {
+				s.stopSwm()
+				s.startSwm()
+			}
+			for _, names := range tt.between {
+				c.enableOutputs(names...)
+				s.expectOutputs(names...)
+			}
+
+			c.enableOutputs(left, right)
+			s.expectOutputs(left, right)
+			s.expect("a back on the left", colours(probe{name: "a", x: 0.25, y: 0.5, rgb: red}))
+			s.expect("g still on the right", covers("g", blue, 0.5, 1))
+			s.streamctl("mode", "normal")
+			s.expectFocusedOutput(right)
+			c.await("g lost the keyboard", func() bool { return kb.focus == g.surface })
+
+			g.close()
+			s.expect("f shows again", covers("f", green, 0.5, 1))
+			c.await("f did not get the keyboard", func() bool { return kb.focus == f.surface })
+			s.streamctl("focus-mon", "next")
+			c.await("a did not get the keyboard", func() bool { return kb.focus == a.surface })
+		})
+	}
+}
+
+// So does a launcher that opened fullscreen, once the game started from it closed.
+func TestReplugKeepsStartedLauncher(t *testing.T) {
+	s, c, kb, _, _ := startBehindFullscreen(t, never)
+	g := c.open(windowSpec{title: "g", rgb: blue, fullscreen: atOnce})
+	c.await("g did not get the keyboard", func() bool { return kb.focus == g.surface })
+	h := c.open(windowSpec{title: "h", rgb: red, fullscreen: atOnce})
+	c.await("h did not get the keyboard", func() bool { return kb.focus == h.surface })
+	h.close()
+	c.await("g did not get the keyboard back", func() bool { return kb.focus == g.surface })
+
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.expect("g still on the right", covers("g", blue, 0.5, 1))
+	s.streamctl("mode", "normal")
+	s.expectFocusedOutput(right)
+	c.await("g lost the keyboard", func() bool { return kb.focus == g.surface })
+}
+
+// A game that was there before the monitor went away gives the keyboard back, like
+// any other fullscreen window, also if it asks for fullscreen again.
+func TestReplugPastEarlierGame(t *testing.T) {
+	s, c, kb, a, f := startBehindFullscreen(t, atOnce)
+	f.askFullscreen("")
+	s.streamctl("mode", "normal")
+	c.enableOutputs(left, right)
+	s.expectOutputs(left, right)
+	s.expect("f back on the right", covers("f", green, 0.5, 1))
+	c.await("a did not get the keyboard back", func() bool { return kb.focus == a.surface })
+	s.expectFocusedOutput(left)
+}

@@ -104,7 +104,7 @@ func (wm *WM) restoreWindows() {
 func (wm *WM) restoreWindow(w *Window, sw *state.Window) {
 	p := &wm.persist
 
-	w.floating, w.weight, w.waiting, w.restored = sw.Floating, sw.Weight, sw.Waiting, true
+	w.floating, w.weight, w.waiting, w.started, w.restored = sw.Floating, sw.Weight, sw.Waiting, sw.Started, true
 	w.float = layout.Rect{X: sw.Float.X, Y: sw.Float.Y, W: sw.Float.W, H: sw.Float.H}
 	if _, ok := wm.cfg.Scratchpad(sw.Scratch); ok && wm.scratchWindow(sw.Scratch) == nil {
 		w.scratch = sw.Scratch
@@ -280,6 +280,7 @@ func (wm *WM) saveState() {
 			Fullscreen: w.fullscreen,
 			Scratch:    w.scratch,
 			Waiting:    w.waiting,
+			Started:    w.started,
 			Home:       w.home,
 		}
 	}

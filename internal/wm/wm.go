@@ -450,6 +450,7 @@ func (wm *WM) manageNew(w *Window) {
 		return
 	}
 	w.accept()
+	w.started = true
 	w.floating = w.parent != nil || w.fixedSize()
 	o := wm.focusedOutput()
 	var tags uint32

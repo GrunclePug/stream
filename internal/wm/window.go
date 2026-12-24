@@ -88,6 +88,10 @@ type Window struct {
 	// waiting is set for a window that opened behind a fullscreen one, or had
 	// the focus until one covered it. It's focused next once it can be seen.
 	waiting bool
+	// started is set for a window that opened since one last gave up the focus to
+	// a fullscreen window. If it goes fullscreen too, as a game does, it's what the
+	// user is at now, and the one that gave up the focus doesn't get it back.
+	started bool
 
 	new      bool      // not seen by a manage sequence yet
 	restored bool      // it was open before swm started

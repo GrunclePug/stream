@@ -32,7 +32,8 @@ type Seat struct {
 	output  *Output // the focused monitor, dwm's selmon
 	// yielded is the window that had the focus until a fullscreen one covered it,
 	// as when they share a monitor while the other is unplugged. It gets the focus
-	// back when they part, unless another window was focused since.
+	// back when they part, unless another window was focused since, or one that
+	// opened since has it (Window.started).
 	yielded *Window
 	// returnTo names the output to focus once the outputs are known: the
 	// focused one before the previous swm stopped, or before every output
@@ -185,7 +186,11 @@ func (s *Seat) ensureFocus() {
 	if y := s.yielded; y != nil && y.fullscreen {
 		s.yielded = nil // it covers its monitor itself now
 	} else if y != nil && y.visible() && y.output.covering() == nil {
-		s.focusRaise(y.output.lastFocused()) // y, or one that opened since
+		if s.focused != nil && s.focused.started {
+			s.yielded = nil
+		} else {
+			s.focusRaise(y.output.lastFocused()) // y, or one that opened since
+		}
 	}
 	w := s.focused
 	if s.output == nil || (w != nil && w.output == nil) {
@@ -200,6 +205,9 @@ func (s *Seat) ensureFocus() {
 		w.output.touch(w) // still after those that opened behind f with it
 		s.focusRaise(f)
 		s.yielded = w
+		for _, o := range s.wm.windows {
+			o.started = false // only one that opens from now on keeps the focus from w
+		}
 	} else if w != s.focused || w != last {
 		s.pass(w)
 	} else if w != nil {
