@@ -3,8 +3,11 @@ package wm
 import (
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -465,6 +468,67 @@ func TestRestoreParents(t *testing.T) {
 				if w.parent != wm.windowWithID(tt.want[w.id]) {
 					t.Errorf("%s doesn't belong to %q", w.id, tt.want[w.id])
 				}
+			}
+		})
+	}
+}
+
+// A circle of parents never makes swm hang, whether it comes from the state file,
+// from river or from both.
+func TestParentCircle(t *testing.T) {
+	type link struct{ dialog, parent string }
+	for _, tt := range []struct {
+		name   string
+		saved  string // the parents in the state file
+		before []link // what river says before they're restored
+		after  []link // and after that
+	}{
+		{name: "saved, of one", saved: `{"a":"a"}`},
+		{name: "saved, of two", saved: `{"a":"b","b":"a"}`},
+		{name: "saved, of closed ones", saved: `{"a":"x","x":"y","y":"x"}`},
+		{name: "told", saved: `{}`, after: []link{{"a", "b"}, {"b", "a"}}},
+		{name: "told, with a saved dialog", saved: `{"c":"a"}`, before: []link{{"a", "b"}, {"b", "a"}}},
+		{name: "saved, then told", saved: `{"b":"a"}`, after: []link{{"a", "b"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("XDG_RUNTIME_DIR", dir)
+			t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+			file := filepath.Join(dir, "stream-wayland-1.state.json")
+			if err := os.WriteFile(file, []byte(`{"version":1,"parents":`+tt.saved+`}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wm := &WM{log: slog.New(slog.DiscardHandler)}
+			wm.loadState()
+			if n := strings.Count(tt.saved, ":"); len(wm.persist.saved.Parents) != n {
+				t.Fatalf("loaded %v, want %d parents", wm.persist.saved.Parents, n)
+			}
+			for _, id := range []string{"a", "b", "c", "dialog", "fullscreen"} {
+				wm.windows = append(wm.windows, &Window{wm: wm, id: id})
+			}
+			tell := func(links []link) {
+				for _, l := range links {
+					delete(wm.persist.saved.Parents, l.dialog)
+					wm.windowWithID(l.dialog).parent = wm.windowWithID(l.parent)
+				}
+			}
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tell(tt.before)
+				wm.restoreParents()
+				tell(append(tt.after, link{"dialog", "a"}))
+				if d := wm.windowWithID("dialog"); !d.belongsTo(wm.windowWithID("a")) {
+					t.Error("the dialog doesn't belong to its parent")
+				} else if d.belongsTo(wm.windowWithID("fullscreen")) {
+					t.Error("the dialog belongs to another window")
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("swm hangs")
 			}
 		})
 	}
