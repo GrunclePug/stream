@@ -128,12 +128,14 @@ func (w *Window) opening() bool {
 
 // belongsTo reports whether w is a dialog of p, or of one of its dialogs.
 func (w *Window) belongsTo(p *Window) bool {
-	for a := w.parent; a != nil; a = a.parent {
-		if a == p {
-			return true
+	a := w.parent
+	for range w.wm.windows { // no chain is longer, so a circle ends here too
+		if a == nil || a == p {
+			break
 		}
+		a = a.parent
 	}
-	return false
+	return a != nil && a == p
 }
 
 // fixedSize reports whether the window can't be resized, which makes dwm
