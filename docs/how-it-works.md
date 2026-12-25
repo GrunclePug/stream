@@ -32,6 +32,7 @@ To put each window back where it was, `swm` saves its state whenever it changes:
 
 * for each window: its monitor, tags, floating size and place, height in its column, whether it's fullscreen, a scratchpad, waiting behind a fullscreen window or opened since one took the focus, and, if its monitor was unplugged, where it goes back to;
 * for each monitor: its position and size, its shown tags, each tag's layout, master size and master count, its gap, and the order of its windows;
+* the order the windows opened in, and which window each dialog belongs to;
 * what programs asked for while no monitor was there: to enter or leave fullscreen;
 * which window and monitor have the focus, which window gets it back from a fullscreen one, and how floating windows stack.
 

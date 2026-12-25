@@ -86,6 +86,44 @@ func (o *Output) restoreOutput() {
 	}
 }
 
+// restoreOrder puts the windows from before in the order they opened in, which river
+// doesn't keep, and those that opened since after them.
+func (wm *WM) restoreOrder() {
+	opened := wm.persist.saved.Opened
+	place := func(w *Window) int {
+		if i := slices.Index(opened, w.id); i >= 0 {
+			return i
+		}
+		return len(opened)
+	}
+	slices.SortStableFunc(wm.windows, func(a, b *Window) int { return place(a) - place(b) })
+	wm.persist.saved.Opened = nil
+}
+
+// restoreParents gives dialogs back the window they belong to, unless river told
+// swm about another. A dialog of one that closed belongs to that one's parent now,
+// although river may have said it has none.
+func (wm *WM) restoreParents() {
+	parents := wm.persist.saved.Parents
+	for _, w := range wm.windows {
+		id := parents[w.id]
+		if w.noParent && wm.windowWithID(id) != nil {
+			continue // it's no longer a dialog of that one
+		}
+		for range parents {
+			if wm.windowWithID(id) != nil {
+				break
+			}
+			id = parents[id]
+		}
+		// The saved state may be older than what river told, so check for a loop.
+		if p := wm.windowWithID(id); p != nil && !p.belongsTo(w) {
+			w.parent = p
+		}
+	}
+	wm.persist.saved.Parents = nil
+}
+
 // restoreWindows puts the windows the previous swm managed back where they were.
 // They wait as new ones do (see manageNew).
 func (wm *WM) restoreWindows() {
@@ -104,7 +142,7 @@ func (wm *WM) restoreWindows() {
 func (wm *WM) restoreWindow(w *Window, sw *state.Window) {
 	p := &wm.persist
 
-	w.floating, w.weight, w.waiting, w.started, w.restored = sw.Floating, sw.Weight, sw.Waiting, sw.Started, true
+	w.floating, w.weight, w.waiting, w.started = sw.Floating, sw.Weight, sw.Waiting, sw.Started
 	w.float = layout.Rect{X: sw.Float.X, Y: sw.Float.Y, W: sw.Float.W, H: sw.Float.H}
 	if _, ok := wm.cfg.Scratchpad(sw.Scratch); ok && wm.scratchWindow(sw.Scratch) == nil {
 		w.scratch = sw.Scratch
@@ -217,8 +255,16 @@ func (wm *WM) finishRestore() {
 
 // visibleWindow returns the window with the given identifier, if it shows.
 func (wm *WM) visibleWindow(id string) *Window {
+	if w := wm.windowWithID(id); w != nil && w.visible() {
+		return w
+	}
+	return nil
+}
+
+// windowWithID returns the window with the given identifier, if it's open.
+func (wm *WM) windowWithID(id string) *Window {
 	for _, w := range wm.windows {
-		if id != "" && w.id == id && w.visible() {
+		if id != "" && w.id == id {
 			return w
 		}
 	}
@@ -260,8 +306,12 @@ func (wm *WM) saveState() {
 		if w.id == "" {
 			continue
 		}
+		st.Opened = append(st.Opened, w.id)
 		if w.fullscreenRequest || w.exitRequest {
 			st.Requests[w.id] = w.fullscreenRequest // it waits for a monitor
+		}
+		if w.parent != nil {
+			st.Parents[w.id] = w.parent.id
 		}
 		if sw := p.saved.Windows[w.id]; sw != nil {
 			st.Windows[w.id] = sw // still waiting to be restored

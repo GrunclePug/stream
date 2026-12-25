@@ -25,6 +25,9 @@ type Window struct {
 	appID  string
 	title  string
 	parent *Window
+	// noParent is set once river says it has none; until then, a dialog from before
+	// swm started has the one in the saved state.
+	noParent bool
 
 	// Size hints; 0 means no preference.
 	minW, minH, maxW, maxH int32
@@ -94,7 +97,7 @@ type Window struct {
 	started bool
 
 	new      bool      // not seen by a manage sequence yet
-	restored bool      // it was open before swm started
+	restored bool      // the previous swm managed it
 	shown    time.Time // when it first had a size, unless it's restored
 	closed   bool
 }
@@ -324,6 +327,7 @@ func (w *Window) HandleRiverWindowV1Closed(ctx context.Context) {
 // it passes on anything newer.
 func (w *Window) HandleRiverWindowV1Identifier(ctx context.Context, identifier string) {
 	w.id = identifier
+	w.restored = w.wm.persist.saved.Windows[identifier] != nil
 	if on, ok := w.wm.persist.saved.Requests[identifier]; ok {
 		w.fullscreenRequest, w.exitRequest = on, !on
 	}
@@ -337,9 +341,12 @@ func (w *Window) HandleRiverWindowV1Title(ctx context.Context, title wlcl.NullSt
 	w.title = title.String
 }
 
+// HandleRiverWindowV1Parent notes the window that w is a dialog of. river tells it
+// only when it changes, also to a new swm: see restoreParents.
 func (w *Window) HandleRiverWindowV1Parent(ctx context.Context, parent proto.RiverWindowV1) {
-	w.parent = nil
+	w.parent, w.noParent = nil, !parent.IsSet()
 	if parent.IsSet() {
+		delete(w.wm.persist.saved.Parents, w.id)
 		w.parent = parent.UserData().(*Window)
 	}
 }

@@ -87,7 +87,7 @@ type WM struct {
 
 	inputs []*inputDevice
 
-	windows []*Window // every window, in the order river created them
+	windows []*Window // every window, in the order they opened
 	outputs []*Output
 	seats   []*Seat
 
@@ -352,6 +352,9 @@ func (wm *WM) HandleRiverWindowManagerV1ManageStart(ctx context.Context) {
 	for _, o := range wm.outputs {
 		o.followArea()
 	}
+	// river has reported all the windows from before by now.
+	wm.restoreOrder()
+	wm.restoreParents()
 	wm.reapWindows()
 	wm.reapOutputs()
 	wm.seats = slices.DeleteFunc(wm.seats, (*Seat).destroyIfRemoved)

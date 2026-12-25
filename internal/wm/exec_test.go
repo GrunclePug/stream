@@ -11,6 +11,7 @@ import (
 	"github.com/grunclepug/stream/internal/command"
 	"github.com/grunclepug/stream/internal/config"
 	"github.com/grunclepug/stream/internal/layout"
+	"github.com/grunclepug/stream/internal/proto"
 	"github.com/grunclepug/stream/internal/state"
 )
 
@@ -423,6 +424,47 @@ func TestRestack(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("stacked %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A new swm knows from the saved state which windows dialogs belong to. What river
+// says since counts instead, and one that closed gives its dialogs to its parent.
+func TestRestoreParents(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		saved map[string]string
+		open  []string
+		told  map[string]string // what river said since: a parent, or "" for none
+		want  map[string]string
+	}{
+		{"kept", map[string]string{"c": "b", "b": "a"}, []string{"c", "b", "a"}, nil, map[string]string{"c": "b", "b": "a"}},
+		{"nothing saved", nil, []string{"a", "b"}, map[string]string{"b": "a"}, map[string]string{"b": "a"}},
+		{"moved", map[string]string{"c": "b"}, []string{"a", "b", "c"}, map[string]string{"c": "a"}, map[string]string{"c": "a"}},
+		{"parted", map[string]string{"c": "b", "b": "a"}, []string{"a", "b", "c"}, map[string]string{"c": ""}, map[string]string{"b": "a"}},
+		{"closed", map[string]string{"b": "a"}, []string{"b"}, map[string]string{"b": ""}, nil},
+		{"two closed", map[string]string{"d": "c", "c": "b", "b": "a"}, []string{"d", "a"}, map[string]string{"d": ""}, map[string]string{"d": "a"}},
+		{"turned round", map[string]string{"b": "a"}, []string{"a", "b"}, map[string]string{"a": "b"}, map[string]string{"a": "b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wm := &WM{persist: persist{saved: &state.State{Parents: tt.saved}}}
+			for _, id := range tt.open {
+				wm.windows = append(wm.windows, &Window{wm: wm, id: id})
+			}
+			for id, parent := range tt.told {
+				w := wm.windowWithID(id)
+				w.HandleRiverWindowV1Parent(t.Context(), proto.RiverWindowV1{})
+				if parent != "" {
+					delete(wm.persist.saved.Parents, id) // as when it's told that one
+					w.parent, w.noParent = wm.windowWithID(parent), false
+				}
+			}
+			wm.restoreParents()
+			for _, w := range wm.windows {
+				if w.parent != wm.windowWithID(tt.want[w.id]) {
+					t.Errorf("%s doesn't belong to %q", w.id, tt.want[w.id])
+				}
 			}
 		})
 	}
