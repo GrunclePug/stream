@@ -28,7 +28,7 @@ rule -app-id firefox monitor DP-1
 
 When a monitor is unplugged, its windows move to another monitor, onto that monitor's shown tags, so none are lost or hidden. Floating windows keep their place relative to the monitor, and a scratchpad that's put away stays put away.
 
-stream remembers each monitor by its output name. When one is plugged back in, it gets back its tags, the layout of each tag and its gap. The windows that had to move go back as well, to the tags and the place they had there, and the focus goes along if one of them has it and its tag is shown there. A fullscreen window that only had the focus because it covered the one you were in gives it back. A window you've sent to another monitor or put on other tags in the meantime stays there.
+stream remembers each monitor by its output name. When one is plugged back in, it gets back its tags, the layout of each tag and its gap. The windows that had to move go back as well, to the tags and the place they had there, and the focus goes along if one of them has it and its tag is shown there. A fullscreen window that only had the focus because it covered the one you were in gives it back. A fullscreen window you opened after that, such as a game, keeps it. A window you've sent to another monitor or put on other tags in the meantime stays there.
 
 ## Switching VTs
 
